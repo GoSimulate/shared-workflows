@@ -14,7 +14,7 @@ def main() -> int:
     source = os.environ["ECR_SOURCE_IMAGE"]
     repository = f"{os.environ['ECR_REGISTRY']}/{os.environ['ECR_REPOSITORY']}"
     tagged_image = f"{repository}:{os.environ['ECR_TAG']}"
-    tagged = subprocess.run(["docker", "tag", source, tagged_image], check=False)
+    tagged = subprocess.run(["docker", "tag", "--", source, tagged_image], check=False)
     if tagged.returncode:
         return tagged.returncode
     pushed = subprocess.run(
