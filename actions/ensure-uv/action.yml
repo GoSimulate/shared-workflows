@@ -1,0 +1,18 @@
+name: Ensure uv
+description: Install uv only when it is not already available.
+
+runs:
+  using: composite
+  steps:
+    - name: Check for uv
+      id: uv
+      shell: bash
+      run: |
+        if command -v uv >/dev/null 2>&1; then
+          echo 'installed=true' >> "$GITHUB_OUTPUT"
+        else
+          echo 'installed=false' >> "$GITHUB_OUTPUT"
+        fi
+    - name: Install uv
+      if: steps.uv.outputs.installed == 'false'
+      uses: astral-sh/setup-uv@v10.3.0
