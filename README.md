@@ -145,8 +145,14 @@ steps:
     if: ${{ !cancelled() && steps.licence.outputs.results-path != '' }}
     with:
       name: ort-licence-results
-      path: ${{ steps.licence.outputs.results-path }}
+      path: |
+        ${{ steps.licence.outputs.results-path }}/pr-number
+        ${{ steps.licence.outputs.results-path }}/outcome
+        ${{ steps.licence.outputs.results-path }}/evaluation-result.json
 ```
+
+The comment artifact excludes the full analysis report to keep downloads small.
+The caller can retain `analyzer-result.json` in a separate artifact.
 
 ## Licence compliance comment
 
@@ -168,7 +174,9 @@ tokens cannot write comments:
 ```yaml
 - uses: GoSimulate/shared-workflows/actions/licence-compliance-comment@main
   if: >-
-    ${{ !cancelled() && github.event_name == 'pull_request' &&
+    ${{ !cancelled() &&
+        (steps.licence.outcome == 'success' || steps.licence.outcome == 'failure') &&
+        github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
         github.event.pull_request.user.login != 'dependabot[bot]' }}
   with:
