@@ -52,9 +52,13 @@ named groups of Git paths. Pull requests compare the merge base with the PR
 head. Pushes compare the before and after commits. Manual runs select every
 group. Other event types fail.
 
+The action uses the workflow token to fetch any missing comparison commit.
+The job needs `contents: read` permission. If the repository cannot provide a
+commit, the action fails and reports its SHA.
+
 | Input | Required | Meaning |
 | --- | --- | --- |
-| `groups` | Yes | YAML mapping of group names to non-empty lists of Git pathspecs. |
+| `groups` | Yes | YAML mapping of unique group names to non-empty lists of Git pathspecs. |
 
 The `changes` output is a JSON object such as
 `{"application":true,"infrastructure":false}`. Patterns use Git pathspec
@@ -89,3 +93,4 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - run: echo 'Application changes selected'
 ```
+

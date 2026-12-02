@@ -18,12 +18,38 @@ jobs:
   test:
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v10.3.0
       - name: Run change detection tests
         run: uv run --no-project python -m unittest discover -s actions/change-detection/tests -v
-      - name: Exercise the action
+      - name: Verify change detection against a known push
+        shell: bash
+        run: |
+          fixture=$(mktemp -d "$RUNNER_TEMP/change-detection-XXXXXXXX")
+          trap 'rm -rf "$fixture"' EXIT
+          git init --initial-branch=main "$fixture/repo"
+          cd "$fixture/repo"
+          git config user.name 'Change detection tests'
+          git config user.email 'changes@example.invalid'
+          git config commit.gpgsign false
+          git commit --allow-empty -m 'Create baseline'
+          before=$(git rev-parse HEAD)
+          mkdir src
+          touch src/example.txt
+          git add src/example.txt
+          git commit -m 'Add the application fixture'
+          after=$(git rev-parse HEAD)
+          jq -n --arg before "$before" --arg after "$after" '{before: $before, after: $after}' > "$fixture/event.json"
+          CHANGE_GROUPS='{"application":["src/**"],"infrastructure":["infra/**"]}' \
+            GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$fixture/event.json" GITHUB_OUTPUT="$fixture/output" \
+            uv run --script "$GITHUB_WORKSPACE/actions/change-detection/detect_changes.py"
+          jq -eR 'sub("^changes="; "") | fromjson == {"application":true,"infrastructure":false}' "$fixture/output"
+      - name: Exercise the composite action
         id: changes
         uses: ./actions/change-detection
         with:
@@ -31,9 +57,9 @@ jobs:
             action:
               - actions/change-detection/**
               - .github/workflows/change-detection-tests.yml
-            unrelated:
-              - path-that-is-not-present/**
-      - name: Verify the action output
+            excluded:
+              - ':(exclude)**'
+      - name: Verify the composite action output
         env:
           CHANGES: ${{ steps.changes.outputs.changes }}
-        run: jq -e '. == {"action":true,"unrelated":false}' <<< "$CHANGES"
+        run: jq -e 'keys == ["action", "excluded"] and (.action | type == "boolean") and .excluded == false' <<< "$CHANGES"

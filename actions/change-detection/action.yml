@@ -35,4 +35,5 @@ runs:
       shell: bash
       env:
         CHANGE_GROUPS: ${{ inputs.groups }}
+        CHANGE_DETECTION_TOKEN: ${{ github.token }}
       run: uv run --script "$GITHUB_ACTION_PATH/detect_changes.py"
