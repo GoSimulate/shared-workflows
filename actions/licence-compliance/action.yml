@@ -17,7 +17,7 @@ inputs:
 
 outputs:
   results-path:
-    description: Directory containing the ORT analysis and evaluation results.
+    description: Directory containing the licence check outcome and ORT results.
     value: ${{ steps.prepare.outputs.results-path }}
 
 runs:
@@ -40,6 +40,7 @@ runs:
       uses: $/actions/ensure-uv
 
     - name: Analyse dependencies and evaluate licence policy
+      id: ort
       shell: bash
       env:
         ORT_IMAGE: ${{ inputs.ort-image }}
@@ -47,3 +48,16 @@ runs:
         ORT_PACKAGE_CURATIONS_FILE: ${{ inputs.package-curations-file }}
         ORT_RESULTS_PATH: ${{ steps.prepare.outputs.results-path }}
       run: uv run --script "$GITHUB_ACTION_PATH/licence_compliance.py"
+
+    - name: Record licence check outcome
+      if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+      shell: bash
+      env:
+        ORT_OUTCOME: ${{ steps.ort.outcome }}
+        ORT_RESULTS_PATH: ${{ steps.prepare.outputs.results-path }}
+      run: |
+        if [[ "$ORT_OUTCOME" == 'success' ]]; then
+          printf 'success\n' > "$ORT_RESULTS_PATH/outcome"
+        else
+          printf 'failure\n' > "$ORT_RESULTS_PATH/outcome"
+        fi

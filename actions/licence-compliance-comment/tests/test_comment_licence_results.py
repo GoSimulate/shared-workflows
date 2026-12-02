@@ -18,6 +18,9 @@ SCRIPT = Path(__file__).resolve().parents[1] / "comment_licence_results.py"
 REPO = "GoSimulate/example"
 MARKER = "<!-- ort-licence-compliance -->"
 ARTIFACT_URL = "https://artifacts.example.invalid/result.zip"
+ARTIFACT_NAME = "ort licence & results"
+SOURCE_REPO = "contributor/example"
+SOURCE_BRANCH = "feature/licence"
 POST_PATH = f"/repos/{REPO}/issues/12/comments"
 
 
@@ -25,6 +28,7 @@ class CommentApi(ThreadingHTTPServer):
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), CommentHandler)
         self.head = "head-sha"
+        self.open_prs = [12]
         self.first_page: list[dict[str, object]] = []
         self.second_page: list[dict[str, object]] = []
         self.requests: list[tuple[str, str, str | None]] = []
@@ -46,7 +50,7 @@ class CommentHandler(BaseHTTPRequestHandler):
         self.server.requests.append((self.command, self.path, self.headers.get("Authorization")))
         if self.path == f"/repos/{REPO}/pulls/12":
             self.respond({
-                "head": {"sha": self.server.head},
+                "head": {"sha": self.server.head, "repo": {"full_name": SOURCE_REPO}, "ref": SOURCE_BRANCH},
                 "base": {"repo": {"full_name": REPO}},
                 "merge_commit_sha": "merge-sha",
             })
@@ -54,10 +58,12 @@ class CommentHandler(BaseHTTPRequestHandler):
             self.respond(self.server.first_page)
         elif self.path == f"{POST_PATH}?per_page=100&page=2":
             self.respond(self.server.second_page)
-        elif self.path == f"/repos/{REPO}/actions/runs/99/artifacts?per_page=100":
+        elif self.path == f"/repos/{REPO}/pulls?state=open&head=contributor%3Afeature%2Flicence&per_page=2":
+            self.respond([{"number": number} for number in self.server.open_prs])
+        elif self.path == f"/repos/{REPO}/actions/runs/99/artifacts?name=ort+licence+%26+results":
             self.respond({"artifacts": [
-                {"id": 4, "name": "ort-licence-results", "expired": True},
-                {"id": 5, "name": "ort-licence-results", "expired": False},
+                {"id": 4, "name": ARTIFACT_NAME, "expired": True},
+                {"id": 5, "name": ARTIFACT_NAME, "expired": False},
             ]})
         elif self.path == f"/repos/{REPO}/actions/artifacts/5/zip":
             self.send_response(302)
@@ -89,6 +95,9 @@ def evaluation(*violations: dict[str, str]) -> bytes:
     return json.dumps({"evaluator": {"violations": violations}}).encode()
 
 
+FINDINGS = evaluation({"pkg": "Example", "message": "Review."})
+
+
 class LicenceCommentTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
@@ -111,7 +120,7 @@ class LicenceCommentTests(unittest.TestCase):
             "GITHUB_REPOSITORY": REPO,
             "GITHUB_RUN_ID": "24",
             "GITHUB_SERVER_URL": "https://github.com",
-            "ORT_ARTIFACT_NAME": "ort-licence-results",
+            "ORT_ARTIFACT_NAME": ARTIFACT_NAME,
             "ORT_RESULTS_PATH": str(self.root),
             "ORT_SUCCEEDED": str(succeeded).lower(),
         }
@@ -126,16 +135,23 @@ class LicenceCommentTests(unittest.TestCase):
 
     def run_workflow_comment(
         self, *, number: int = 12, head: str = "merge-sha", conclusion: str = "failure",
-        associated_prs: tuple[int, ...] = (12,),
+        associated_prs: tuple[int, ...] = (12,), source_repo: str | None = SOURCE_REPO,
+        source_branch: str | None = SOURCE_BRANCH, outcome: str | None = "failure",
+        result: bytes | None = FINDINGS,
     ) -> list[str]:
         self.event_path.write_text(json.dumps({"workflow_run": {
             "event": "pull_request", "conclusion": conclusion, "id": 99,
             "head_sha": head, "pull_requests": [{"number": item} for item in associated_prs],
+            "head_repository": {"full_name": source_repo} if source_repo else None,
+            "head_branch": source_branch,
         }}))
         archive_bytes = io.BytesIO()
         with ZipFile(archive_bytes, "w") as archive:
             archive.writestr("pr-number", f"{number}\n")
-            archive.writestr("evaluation-result.json", evaluation({"pkg": "Example", "message": "Review."}))
+            if outcome is not None:
+                archive.writestr("outcome", f"{outcome}\n")
+            if result is not None:
+                archive.writestr("evaluation-result.json", result)
         downloads: list[str] = []
 
         def open_url(request: Request | str) -> HTTPResponse | io.BytesIO:
@@ -154,14 +170,14 @@ class LicenceCommentTests(unittest.TestCase):
         return downloads
 
     def test_local_failure_posts_escaped_findings_and_limits_table_size(self) -> None:
-        findings = [{"pkg": "Example", "message": "<issue> | review\nlicence"}] * 21
+        findings = [{"pkg": "Example", "message": "<issue> | review\r\nlicence"}] * 21
         (self.root / "evaluation-result.json").write_bytes(evaluation(*findings))
         result = self.run_local_comment()
         self.assertEqual(0, result.returncode, result.stderr)
         ((method, path, body),) = self.api.mutations
         self.assertEqual(("POST", POST_PATH), (method, path))
         self.assertTrue(body.startswith(f"{MARKER}\n## Licence compliance failed"))
-        self.assertEqual(20, body.count("<code>&lt;issue&gt; \\| review licence</code>"))
+        self.assertEqual(20, body.count("<code>&lt;issue&gt; &#124; review licence</code>"))
         self.assertIn("<code>Unknown</code>", body)
         self.assertIn("1 more findings are in the workflow result.", body)
         self.assertIn(f"https://github.com/{REPO}/actions/runs/24", body)
@@ -173,7 +189,7 @@ class LicenceCommentTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual([(
             "PATCH", f"/repos/{REPO}/issues/comments/101",
-            f"{MARKER}\n## Licence compliance passed\n\nThe current ORT run passed.",
+            f"{MARKER}\n## Licence compliance passed\n\nORT reported no policy violations.",
         )], self.api.mutations)
 
     def test_success_without_a_prior_comment_is_silent(self) -> None:
@@ -193,7 +209,7 @@ class LicenceCommentTests(unittest.TestCase):
         self.assertEqual([], self.api.mutations)
 
     def test_workflow_run_downloads_artifact_without_token_and_posts_failure(self) -> None:
-        self.assertEqual([ARTIFACT_URL], self.run_workflow_comment())
+        self.assertEqual([ARTIFACT_URL], self.run_workflow_comment(conclusion="success"))
         self.assertIn(
             ("GET", f"/repos/{REPO}/actions/artifacts/5/zip", "Bearer local-test-token"),
             self.api.requests,
@@ -203,16 +219,49 @@ class LicenceCommentTests(unittest.TestCase):
         self.assertIn("<code>Review.</code>", body)
         self.assertIn(f"https://github.com/{REPO}/actions/runs/99", body)
 
-    def test_successful_workflow_run_matches_the_current_head_without_associated_pull_requests(self) -> None:
+    def test_passing_licence_check_stays_silent_when_another_job_failed(self) -> None:
+        self.assertEqual([ARTIFACT_URL], self.run_workflow_comment(outcome="success", result=evaluation()))
+        self.assertEqual([], self.api.mutations)
+
+    def test_passing_check_updates_existing_comment_with_verified_fork_source(self) -> None:
         self.api.first_page = [comment(101)]
         self.assertEqual(
             [ARTIFACT_URL],
-            self.run_workflow_comment(conclusion="success", head="head-sha", associated_prs=()),
+            self.run_workflow_comment(
+                head="head-sha", associated_prs=(), outcome="success", result=evaluation(),
+            ),
         )
         self.assertEqual([(
             "PATCH", f"/repos/{REPO}/issues/comments/101",
-            f"{MARKER}\n## Licence compliance passed\n\nThe current ORT run passed.",
+            f"{MARKER}\n## Licence compliance passed\n\nORT reported no policy violations.",
         )], self.api.mutations)
+
+    def test_malformed_evaluation_entries_report_unreadable_results_for_either_outcome(self) -> None:
+        for outcome in ("failure", "success"):
+            for violations in ({}, "invalid", [None], [{"pkg": "Example"}],
+                               [{"pkg": "Example", "message": "Review.", "license": 42}]):
+                with self.subTest(outcome=outcome, violations=violations):
+                    self.api.mutations.clear()
+                    self.run_workflow_comment(
+                        outcome=outcome, result=json.dumps({"evaluator": {"violations": violations}}).encode(),
+                    )
+                    ((_, _, body),) = self.api.mutations
+                    self.assertIn("ORT produced an unreadable evaluation result. Check the workflow log.", body)
+                    self.assertNotIn("Licence compliance passed", body)
+
+    def test_missing_or_invalid_outcome_cannot_claim_pass_from_the_workflow_conclusion(self) -> None:
+        for outcome in (None, "unknown"):
+            with self.subTest(outcome=outcome):
+                self.api.mutations.clear()
+                self.run_workflow_comment(conclusion="success", outcome=outcome, result=evaluation())
+                ((_, _, body),) = self.api.mutations
+                self.assertIn("Licence compliance result unavailable", body)
+
+    def test_success_claim_without_an_evaluation_points_to_the_workflow_log(self) -> None:
+        self.run_workflow_comment(outcome="success", result=None)
+        ((_, _, body),) = self.api.mutations
+        self.assertIn("ORT results are incomplete or unreadable. Check the workflow log.", body)
+        self.assertNotIn("Licence compliance passed", body)
 
     def test_cancelled_workflow_run_does_not_fetch_results(self) -> None:
         self.assertEqual([], self.run_workflow_comment(conclusion="cancelled"))
@@ -220,8 +269,30 @@ class LicenceCommentTests(unittest.TestCase):
         self.assertEqual([], self.api.mutations)
 
     def test_workflow_run_rejects_artifact_naming_a_different_pull_request(self) -> None:
-        with self.assertRaisesRegex(ValueError, "names a different pull request"):
+        with self.assertRaisesRegex(ValueError, "does not match a single pull request"):
             self.run_workflow_comment(number=34)
+        self.assertEqual([], self.api.mutations)
+
+    def test_workflow_run_rejects_multiple_associated_pull_requests(self) -> None:
+        with self.assertRaisesRegex(ValueError, "does not match a single pull request"):
+            self.run_workflow_comment(associated_prs=(12, 34))
+        self.assertEqual([], self.api.mutations)
+
+    def test_matching_sha_does_not_establish_the_source_repository_and_branch(self) -> None:
+        sources = ((None, SOURCE_BRANCH), ("someone-else/example", SOURCE_BRANCH),
+                   (SOURCE_REPO, None), (SOURCE_REPO, "unrelated"))
+        for source_repo, source_branch in sources:
+            with self.subTest(source_repo=source_repo, source_branch=source_branch):
+                with self.assertRaisesRegex(ValueError, "source does not match"):
+                    self.run_workflow_comment(
+                        head="head-sha", associated_prs=(), source_repo=source_repo, source_branch=source_branch,
+                    )
+        self.assertEqual([], self.api.mutations)
+
+    def test_workflow_run_rejects_ambiguous_source_branch(self) -> None:
+        self.api.open_prs = [12, 34]
+        with self.assertRaisesRegex(ValueError, "cannot be matched to a single open pull request"):
+            self.run_workflow_comment(head="head-sha", associated_prs=())
         self.assertEqual([], self.api.mutations)
 
     def test_workflow_run_rejects_outdated_head(self) -> None:
