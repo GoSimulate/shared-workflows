@@ -79,7 +79,7 @@ class LicenceComplianceTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(
             "## ORT licence review\n\n1 packages analysed.\n\n"
-            "All package licences matched the pilot allowlist.\n",
+            "ORT reported no policy violations.\n",
             self.summary(),
         )
         analyse, evaluate = self.docker_commands()
@@ -93,11 +93,18 @@ class LicenceComplianceTests(unittest.TestCase):
     def test_policy_failure_keeps_results_and_writes_the_finding(self) -> None:
         result = self.run_compliance(
             evaluation_status=2,
-            violations=[{"pkg": "NuGet::Example:1.0.0", "message": "Review this licence."}],
+            violations=[{
+                "pkg": "NuGet::Example:1.0.0",
+                "license": "MIT | Apache-2.0",
+                "message": "Review <this>\r\nlicence.",
+            }],
             curations=".ort/custom-curations.yml",
         )
         self.assertEqual(2, result.returncode, result.stderr)
-        self.assertIn("| NuGet::Example:1.0.0 | Unknown | Review this licence. |", self.summary())
+        self.assertIn(
+            "| NuGet::Example:1.0.0 | MIT &#124; Apache-2.0 | Review &lt;this&gt; licence. |",
+            self.summary(),
+        )
         _, evaluate = self.docker_commands()
         self.assertEqual(
             [
@@ -112,12 +119,17 @@ class LicenceComplianceTests(unittest.TestCase):
         self.assertEqual(9, result.returncode, result.stderr)
         self.assertIn("ORT did not produce an evaluation result.", self.summary())
 
-    def test_analysis_failure_skips_evaluation_and_summary(self) -> None:
+    def test_evaluator_failure_with_no_findings_points_to_the_job_log(self) -> None:
+        result = self.run_compliance(evaluation_status=9, violations=[])
+        self.assertEqual(9, result.returncode, result.stderr)
+        self.assertIn("ORT evaluation failed without a policy violation. Check the job log.", self.summary())
+
+    def test_analysis_failure_skips_evaluation_and_writes_failure_summary(self) -> None:
         result = self.run_compliance(analysis_status=8)
         self.assertEqual(8, result.returncode, result.stderr)
         (analyse,) = self.docker_commands()
         self.assertIn("analyze", analyse)
-        self.assertFalse((self.root / "summary.md").exists())
+        self.assertIn("ORT analysis failed. Check the job log.", self.summary())
 
 
 if __name__ == "__main__":

@@ -122,7 +122,8 @@ It requires a checked-out repository and Docker on a Linux runner.
 | `pr-number` | Empty | Optional PR number written to the results for a separate comment workflow. |
 
 The `results-path` output identifies the results directory. It is set before
-analysis, so callers can upload partial results after a failure. Analysis
+analysis, so callers can upload partial results after a failure. The directory
+includes the licence check's `outcome` file with `success` or `failure`. Analysis
 receives `NuGetPackageSourceCredentials_gosimulate` from the environment when
 private NuGet packages require it.
 
@@ -199,6 +200,10 @@ jobs:
       - uses: GoSimulate/shared-workflows/actions/licence-compliance-comment@main
 ```
 
-The comment action checks that the artifact's PR number and the completed
-run match the PR's current head or merge commit. It reads result data without
-checking out or executing the PR's code.
+The comment action reads the licence check outcome from the artifact. The
+artifact must name the PR associated with the run, and the run's commit must
+match the PR's current head or merge commit. If GitHub provides no PR
+association, the action checks that the run's source repository and branch
+match a single open PR with the artifact's PR number. The action reads the
+results without checking out or executing the PR's code.
+

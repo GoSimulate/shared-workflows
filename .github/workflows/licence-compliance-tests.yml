@@ -28,6 +28,8 @@ jobs:
           persist-credentials: false
       - uses: ./actions/ensure-uv
       - name: Run licence compliance tests
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
         run: |
           uv run --no-project python -m unittest discover -s actions/licence-compliance/tests -v
           uv run --no-project python -m unittest discover -s actions/licence-compliance-comment/tests -v
@@ -44,6 +46,7 @@ jobs:
           test -s "$RESULTS_PATH/analyzer-result.json"
           test -s "$RESULTS_PATH/evaluation-result.json"
           test "$(cat "$RESULTS_PATH/pr-number")" = '12'
+          test "$(cat "$RESULTS_PATH/outcome")" = 'success'
       - name: Evaluate using a missing rules file
         id: failing
         uses: ./actions/licence-compliance
@@ -56,5 +59,6 @@ jobs:
           RESULTS_PATH: ${{ steps.failing.outputs.results-path }}
         run: |
           test "$OUTCOME" = 'failure'
+          test "$(cat "$RESULTS_PATH/outcome")" = "$OUTCOME"
           test -s "$RESULTS_PATH/analyzer-result.json"
           test ! -e "$RESULTS_PATH/evaluation-result.json"
