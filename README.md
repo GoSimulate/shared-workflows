@@ -223,15 +223,16 @@ providers, and prepares any stack configuration before calling it.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `stack` | Required | Stack to preview. |
+| `stack` | Required | Non-blank stack name. |
 | `working-directory` | `.` | Directory containing the Pulumi project. |
 | `refresh` | `'true'` | Refresh resource state before previewing. |
 | `suppress-outputs` | `'true'` | Suppress the display of stack outputs. |
 
 The `digest-path` output identifies a separate JSON file for each invocation.
-It is set before Pulumi runs and remains available when the command fails.
-The action preserves Pulumi's exit status and prints error diagnostics without
-printing the full state digest.
+The action validates the stack name before creating the file. It sets the output
+before invoking Pulumi and preserves both the output and Pulumi's exit status
+on failure. The action prints error diagnostics without printing the full
+state digest.
 
 These steps follow the caller's checkout, SDK setup, and authentication steps:
 
@@ -259,6 +260,10 @@ If the report is too long, it asks the user to run the preview manually.
 | `outcome` | Required | `success`, `failure`, or `skipped`. |
 | `digest-path` | Empty | Preview JSON file. Required for `success`. |
 
+Use a GitHub Actions concurrency group keyed by PR and stack. Set
+`cancel-in-progress: true` to cancel superseded runs before they update the
+comment.
+
 Grant the job `pull-requests: write`, then append this step to the preview:
 
 ```yaml
@@ -272,5 +277,7 @@ Grant the job `pull-requests: write`, then append this step to the preview:
 
 Failure and skipped reports do not require a digest. Outside a PR event, the
 action writes only the job summary. If the PR head has changed or GitHub denies
-comment permission, the summary remains available. Comments use `github.token`,
-independently of credentials passed to the preview step.
+comment permission, the summary remains available. If GitHub rate-limits the
+request, the step fails and the summary remains available. Comments use
+`github.token`, independently of credentials passed to the preview step.
+
