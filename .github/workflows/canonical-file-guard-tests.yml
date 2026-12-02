@@ -1,0 +1,25 @@
+name: Canonical file guard tests
+
+on:
+  pull_request:
+    paths:
+      - 'actions/canonical-file-guard/tests/**'
+      - '.github/workflows/canonical-file-guard-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'actions/canonical-file-guard/tests/**'
+      - '.github/workflows/canonical-file-guard-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.3.0
+      - name: Run canonical file guard tests
+        run: uv run --no-project python -m unittest discover -s actions/canonical-file-guard/tests -v
