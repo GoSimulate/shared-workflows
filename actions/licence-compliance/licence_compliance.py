@@ -61,10 +61,12 @@ def publish_results(working: Path, published: Path) -> None:
             descriptor = os.open(working / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except OSError:
             continue
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            os.close(descriptor)
+            continue
         with os.fdopen(descriptor, "rb") as source:
-            if stat.S_ISREG(os.fstat(source.fileno()).st_mode):
-                with (published / name).open("xb") as target:
-                    shutil.copyfileobj(source, target)
+            with (published / name).open("xb") as target:
+                shutil.copyfileobj(source, target)
 
 
 def main() -> int:

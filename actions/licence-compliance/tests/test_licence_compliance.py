@@ -40,6 +40,9 @@ class LicenceComplianceTests(unittest.TestCase):
                 (results / "unexpected.txt").write_text("do not publish")
                 (results / "outcome").symlink_to(results.parent / "sentinel")
                 (results / "pr-number").write_text("999")
+                if os.environ.get("DIRECTORY_REPORT") == "true":
+                    (results / "evaluation-result.json").mkdir()
+                    sys.exit(int(os.environ["EVALUATION_STATUS"]))
                 if os.environ.get("SYMLINK_REPORT") == "true":
                     (results / "evaluation-result.json").symlink_to(results.parent / "sentinel")
                     sys.exit(0)
@@ -53,11 +56,12 @@ class LicenceComplianceTests(unittest.TestCase):
     def run_compliance(
         self, *, analysis_status: int = 0, evaluation_status: int = 0,
         violations: list[dict[str, str]] | None = None, curations: str = "",
-        symlink_report: bool = False,
+        symlink_report: bool = False, directory_report: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         environment = os.environ | {
             "ANALYSIS_STATUS": str(analysis_status),
             "SYMLINK_REPORT": str(symlink_report).lower(),
+            "DIRECTORY_REPORT": str(directory_report).lower(),
             "EVALUATION_STATUS": str(evaluation_status),
             "EVALUATOR_VIOLATIONS": "" if violations is None else json.dumps(violations),
             "GITHUB_STEP_SUMMARY": str(self.root / "summary.md"),
@@ -135,6 +139,12 @@ class LicenceComplianceTests(unittest.TestCase):
         self.assertFalse((self.root / "results" / "evaluation-result.json").exists())
         self.assertIn("ORT did not produce an evaluation result.", self.summary())
         self.assertEqual('{"evaluator":{"violations":[]}}', sentinel.read_text())
+
+    def test_directory_report_preserves_evaluator_failure_and_summary(self) -> None:
+        result = self.run_compliance(evaluation_status=9, directory_report=True)
+        self.assertEqual(9, result.returncode, result.stderr)
+        self.assertFalse((self.root / "results" / "evaluation-result.json").exists())
+        self.assertIn("ORT did not produce an evaluation result.", self.summary())
 
     def test_only_regular_reports_are_published(self) -> None:
         sentinel = self.root / "sentinel"
