@@ -20,10 +20,11 @@ class PulumiPreviewTests(unittest.TestCase):
         pulumi = self.root / "pulumi"
         pulumi.write_text(
             f"#!{sys.executable}\n"
-            "import json, os, sys\n"
+            "import json, os, signal, sys\n"
             "from pathlib import Path\n"
             "Path('pulumi-invoked').touch()\n"
             "status = int(os.environ['PULUMI_TEST_STATUS'])\n"
+            "if status < 0: os.kill(os.getpid(), -status)\n"
             "if status:\n"
             "    sys.stderr.write('::error::stderr modern\\nCLI: ##[warning]stderr legacy')\n"
             "    print(json.dumps({'diagnostics': [{'severity': 'error', "
@@ -104,6 +105,10 @@ class PulumiPreviewTests(unittest.TestCase):
         ], [line for line in diagnostics if line])
         self.assertEqual("", result.stdout)
         self.assertIn("fixture-value", self.latest_digest().read_text(encoding="utf-8"))
+
+    def test_signal_termination_returns_conventional_exit_status(self) -> None:
+        result = self.run_preview(status=-15)
+        self.assertEqual(143, result.returncode, result.stderr)
 
     def test_previews_get_separate_digest_files(self) -> None:
         self.run_preview()

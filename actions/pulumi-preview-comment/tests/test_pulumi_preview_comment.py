@@ -156,7 +156,7 @@ class PulumiPreviewCommentTests(unittest.TestCase):
             "steps": [{"op": "refresh", "urn": "urn:pulumi:prototype::project::aws:sqs/queue:Queue::stable"}],
         }), encoding="utf-8")
         self.api.pages = [
-            [comment(6, login="contributor"), comment(7, body="<!-- pulumi-preview:estate -->")],
+            [comment(6, login="contributor"), comment(7, body="Quoted preview:\n" + MARKER)],
             [comment(8)],
         ]
 
@@ -219,6 +219,26 @@ class PulumiPreviewCommentTests(unittest.TestCase):
         body = self.summary.read_text(encoding="utf-8")
         self.assertEqual([("POST", COMMENTS, body)], self.api.mutations)
         self.assertIn("**Preview failed.**", body)
+
+    def test_malformed_digest_reports_failure_instead_of_clean_preview(self) -> None:
+        for value in ({"steps": None}, {"unrelated": True}, {"steps": [{}]},
+                      {"steps": [{"op": "create", "urn": "bad"}]}, {"diagnostics": [None]}):
+            with self.subTest(value=value):
+                self.digest.write_text(json.dumps(value))
+                self.summary.unlink(missing_ok=True)
+                self.api.mutations.clear()
+                result = self.report("success")
+                self.assertEqual(1, result.returncode, result.stderr)
+                body = self.summary.read_text()
+                self.assertIn("**Preview failed.**", body)
+                self.assertNotIn("No resource changes.", body)
+                self.assertEqual([("POST", COMMENTS, body)], self.api.mutations)
+
+    def test_empty_digest_allows_omitted_optional_fields(self) -> None:
+        self.digest.write_text("{}")
+        result = self.report("success")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("No resource changes.", self.summary.read_text())
 
     def test_stale_preview_preserves_only_the_job_summary(self) -> None:
         self.api.head = "changed"
