@@ -188,6 +188,10 @@ class DetectChangesTests(unittest.TestCase):
         result = self.run_action("push", {"before": "0" * 40, "after": self.base})
         self.assertEqual({"application": True, "infrastructure": True}, self.selection(result))
 
+    def test_a_deleted_branch_push_selects_its_old_paths(self) -> None:
+        result = self.run_action("push", {"before": self.base, "after": "0" * 40})
+        self.assertEqual({"application": True, "infrastructure": True}, self.selection(result))
+
     def test_a_push_with_no_net_changes_selects_no_groups(self) -> None:
         result = self.run_action("push", {"before": self.base, "after": self.base})
         self.assertEqual({"application": False, "infrastructure": False}, self.selection(result))
