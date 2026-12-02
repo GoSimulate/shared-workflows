@@ -1,0 +1,28 @@
+name: Licence compliance comment
+description: Update a pull request comment from local ORT results or a completed workflow run.
+
+inputs:
+  succeeded:
+    description: Whether the local licence compliance step succeeded. Used on pull_request events.
+    default: 'false'
+  results-path:
+    description: Directory containing local ORT results. Used on pull_request events.
+    default: ''
+  artifact-name:
+    description: Name of the ORT results artifact. Used on workflow_run events.
+    default: ort-licence-results
+
+runs:
+  using: composite
+  steps:
+    - name: Ensure uv is available
+      uses: $/actions/ensure-uv
+
+    - name: Update PR comment
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ORT_SUCCEEDED: ${{ inputs.succeeded }}
+        ORT_RESULTS_PATH: ${{ inputs.results-path }}
+        ORT_ARTIFACT_NAME: ${{ inputs.artifact-name }}
+      run: uv run --script "$GITHUB_ACTION_PATH/comment_licence_results.py"

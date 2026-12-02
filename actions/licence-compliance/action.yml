@@ -1,0 +1,49 @@
+name: Licence compliance
+description: Analyse dependencies with ORT and evaluate the caller's licence policy.
+
+inputs:
+  ort-image:
+    description: ORT Docker image.
+    default: ghcr.io/oss-review-toolkit/ort:92.0.0@sha256:b756f9ae0b8d6b435012a1b7097d4e419d327029cd8daeb36c7f400af9b51d31
+  rules-file:
+    description: Evaluator rules file relative to the checked-out project.
+    default: .ort/evaluator.rules.kts
+  package-curations-file:
+    description: Optional package curations file relative to the checked-out project.
+    default: ''
+  pr-number:
+    description: Optional pull request number to include with the results for a separate comment workflow.
+    default: ''
+
+outputs:
+  results-path:
+    description: Directory containing the ORT analysis and evaluation results.
+    value: ${{ steps.prepare.outputs.results-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Prepare ORT directories
+      id: prepare
+      shell: bash
+      env:
+        PR_NUMBER: ${{ inputs.pr-number }}
+      run: |
+        ort_directory="$(mktemp -d "$RUNNER_TEMP/ort-XXXXXXXX")"
+        mkdir "$ort_directory/project" "$ort_directory/results" "$ort_directory/home"
+        echo "results-path=$ort_directory/results" >> "$GITHUB_OUTPUT"
+        if [[ -n "$PR_NUMBER" ]]; then
+          printf '%s\n' "$PR_NUMBER" > "$ort_directory/results/pr-number"
+        fi
+
+    - name: Ensure uv is available
+      uses: $/actions/ensure-uv
+
+    - name: Analyse dependencies and evaluate licence policy
+      shell: bash
+      env:
+        ORT_IMAGE: ${{ inputs.ort-image }}
+        ORT_RULES_FILE: ${{ inputs.rules-file }}
+        ORT_PACKAGE_CURATIONS_FILE: ${{ inputs.package-curations-file }}
+        ORT_RESULTS_PATH: ${{ steps.prepare.outputs.results-path }}
+      run: uv run --script "$GITHUB_ACTION_PATH/licence_compliance.py"

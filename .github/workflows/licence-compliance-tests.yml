@@ -1,0 +1,60 @@
+name: Licence compliance tests
+
+on:
+  pull_request:
+    paths:
+      - 'actions/ensure-uv/**'
+      - 'actions/licence-compliance/**'
+      - 'actions/licence-compliance-comment/**'
+      - '.github/workflows/licence-compliance-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'actions/ensure-uv/**'
+      - 'actions/licence-compliance/**'
+      - 'actions/licence-compliance-comment/**'
+      - '.github/workflows/licence-compliance-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./actions/ensure-uv
+      - name: Run licence compliance tests
+        run: |
+          uv run --no-project python -m unittest discover -s actions/licence-compliance/tests -v
+          uv run --no-project python -m unittest discover -s actions/licence-compliance-comment/tests -v
+      - name: Analyse and evaluate the checkout
+        id: passing
+        uses: ./actions/licence-compliance
+        with:
+          rules-file: actions/licence-compliance/tests/evaluator.rules.kts
+          pr-number: '12'
+      - name: Verify ORT results and pull request metadata
+        env:
+          RESULTS_PATH: ${{ steps.passing.outputs.results-path }}
+        run: |
+          test -s "$RESULTS_PATH/analyzer-result.json"
+          test -s "$RESULTS_PATH/evaluation-result.json"
+          test "$(cat "$RESULTS_PATH/pr-number")" = '12'
+      - name: Evaluate using a missing rules file
+        id: failing
+        uses: ./actions/licence-compliance
+        continue-on-error: true
+        with:
+          rules-file: .ort/missing.rules.kts
+      - name: Verify evaluation failed and analysis is still available
+        env:
+          OUTCOME: ${{ steps.failing.outcome }}
+          RESULTS_PATH: ${{ steps.failing.outputs.results-path }}
+        run: |
+          test "$OUTCOME" = 'failure'
+          test -s "$RESULTS_PATH/analyzer-result.json"
+          test ! -e "$RESULTS_PATH/evaluation-result.json"

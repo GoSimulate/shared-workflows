@@ -1,0 +1,124 @@
+import json
+import os
+import subprocess
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "licence_compliance.py"
+
+
+class LicenceComplianceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        for directory in ("checkout", "project", "results", "home", "bin"):
+            (self.root / directory).mkdir()
+        (self.root / "checkout" / "source.txt").write_text("project source")
+        docker = self.root / "bin" / "docker"
+        docker.write_text(textwrap.dedent("""\
+            #!/usr/bin/env python3
+            import json
+            import os
+            import sys
+            from pathlib import Path
+
+            results = Path(os.environ["ORT_RESULTS_PATH"])
+            args = sys.argv[1:]
+            with (results.parent / "docker.jsonl").open("a") as log:
+                log.write(json.dumps(args) + "\\n")
+            assert (results.parent / "project" / "source.txt").read_text() == "project source"
+            if "analyze" in args:
+                if os.environ["ANALYSIS_STATUS"] != "0":
+                    sys.exit(int(os.environ["ANALYSIS_STATUS"]))
+                data = {"analyzer": {"result": {"packages": [{}]}}}
+                (results / "analyzer-result.json").write_text(json.dumps(data))
+            else:
+                if os.environ["EVALUATOR_VIOLATIONS"]:
+                    data = {"evaluator": {"violations": json.loads(os.environ["EVALUATOR_VIOLATIONS"])}}
+                    (results / "evaluation-result.json").write_text(json.dumps(data))
+                sys.exit(int(os.environ["EVALUATION_STATUS"]))
+            """))
+        docker.chmod(0o755)
+
+    def run_compliance(
+        self, *, analysis_status: int = 0, evaluation_status: int = 0,
+        violations: list[dict[str, str]] | None = None, curations: str = "",
+    ) -> subprocess.CompletedProcess[str]:
+        environment = os.environ | {
+            "ANALYSIS_STATUS": str(analysis_status),
+            "EVALUATION_STATUS": str(evaluation_status),
+            "EVALUATOR_VIOLATIONS": "" if violations is None else json.dumps(violations),
+            "GITHUB_STEP_SUMMARY": str(self.root / "summary.md"),
+            "GITHUB_WORKSPACE": str(self.root / "checkout"),
+            "ORT_IMAGE": "ort:test",
+            "ORT_PACKAGE_CURATIONS_FILE": curations,
+            "ORT_RESULTS_PATH": str(self.root / "results"),
+            "ORT_RULES_FILE": ".ort/fixture.rules.kts",
+            "PATH": f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}",
+        }
+        return subprocess.run(
+            ["uv", "run", "--script", str(SCRIPT)], env=environment,
+            capture_output=True, text=True, timeout=10,
+        )
+
+    def docker_commands(self) -> list[list[str]]:
+        return [
+            json.loads(line)
+            for line in (self.root / "docker.jsonl").read_text().splitlines()
+        ]
+
+    def summary(self) -> str:
+        return (self.root / "summary.md").read_text()
+
+    def test_success_writes_results_and_summary_without_optional_curations(self) -> None:
+        result = self.run_compliance(violations=[])
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(
+            "## ORT licence review\n\n1 packages analysed.\n\n"
+            "All package licences matched the pilot allowlist.\n",
+            self.summary(),
+        )
+        analyse, evaluate = self.docker_commands()
+        self.assertIn("type=bind,source=" + str(self.root / "project") + ",target=/project", analyse)
+        self.assertIn("NuGetPackageSourceCredentials_gosimulate", analyse)
+        self.assertIn("type=bind,source=" + str(self.root / "project") + ",target=/project,readonly", evaluate)
+        self.assertNotIn("NuGetPackageSourceCredentials_gosimulate", evaluate)
+        self.assertNotIn("--package-curations-file", evaluate)
+        self.assertTrue((self.root / "results" / "evaluation-result.json").is_file())
+
+    def test_policy_failure_keeps_results_and_writes_the_finding(self) -> None:
+        result = self.run_compliance(
+            evaluation_status=2,
+            violations=[{"pkg": "NuGet::Example:1.0.0", "message": "Review this licence."}],
+            curations=".ort/custom-curations.yml",
+        )
+        self.assertEqual(2, result.returncode, result.stderr)
+        self.assertIn("| NuGet::Example:1.0.0 | Unknown | Review this licence. |", self.summary())
+        _, evaluate = self.docker_commands()
+        self.assertEqual(
+            [
+                "--package-curations-file", "/project/.ort/custom-curations.yml",
+                "--rules-file", "/project/.ort/fixture.rules.kts",
+            ],
+            evaluate[-4:],
+        )
+
+    def test_evaluator_failure_without_a_result_keeps_its_exit_code(self) -> None:
+        result = self.run_compliance(evaluation_status=9)
+        self.assertEqual(9, result.returncode, result.stderr)
+        self.assertIn("ORT did not produce an evaluation result.", self.summary())
+
+    def test_analysis_failure_skips_evaluation_and_summary(self) -> None:
+        result = self.run_compliance(analysis_status=8)
+        self.assertEqual(8, result.returncode, result.stderr)
+        (analyse,) = self.docker_commands()
+        self.assertIn("analyze", analyse)
+        self.assertFalse((self.root / "summary.md").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
