@@ -1,0 +1,20 @@
+name: Canonical files
+
+on:
+  # Run after reverts too, so an earlier guard comment can be removed.
+  pull_request_target:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: canonical-files-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  reject-canonical-file-changes:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - name: Check canonical file changes
+        uses: GoSimulate/shared-workflows/actions/canonical-file-guard@main
