@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,13 +32,17 @@ with Path(os.environ["TEST_CALLS"]).open("a") as calls:
 if sys.argv[1] == os.environ.get("TEST_FAILURE"):
     print("Docker fixture failed", file=sys.stderr)
     raise SystemExit(17)
+if sys.argv[1] == "tag" and (docker := os.environ.get("TEST_REAL_DOCKER")):
+    os.execv(docker, [docker, *sys.argv[1:]])
 if sys.argv[1] == "push":
     print("The push refers to repository [fixture]")
     print("commit123: digest: " + os.environ["TEST_DIGEST"] + " size: 528")
 ''')
         docker.chmod(0o755)
 
-    def publish(self, failure: str = "", digest: str = DIGEST) -> subprocess.CompletedProcess[str]:
+    def publish(
+        self, failure: str = "", digest: str = DIGEST, **environment: str,
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             ["uv", "run", "--script", str(SCRIPT)],
             env=os.environ | {
@@ -51,6 +56,7 @@ if sys.argv[1] == "push":
                 "TEST_CALLS": str(self.calls),
                 "TEST_FAILURE": failure,
                 "TEST_DIGEST": digest,
+                **environment,
             }, capture_output=True, text=True, timeout=10,
         )
 
@@ -60,7 +66,7 @@ if sys.argv[1] == "push":
         repository = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/workers/simulation"
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual([
-            ["tag", "tested-worker:local", f"{repository}:commit123"],
+            ["tag", "--", "tested-worker:local", f"{repository}:commit123"],
             ["push", f"{repository}:commit123"],
         ], [json.loads(line) for line in self.calls.read_text().splitlines()])
         self.assertEqual(f"digest={DIGEST}\nimage={repository}@{DIGEST}\n", self.output.read_text())
@@ -71,6 +77,38 @@ if sys.argv[1] == "push":
 
         self.assertEqual(17, result.returncode)
         self.assertEqual(["tag"], [json.loads(line)[0] for line in self.calls.read_text().splitlines()])
+        self.assertFalse(self.output.exists())
+        self.assertFalse(self.summary.exists())
+
+    def test_option_like_source_does_not_push_existing_destination(self) -> None:
+        docker = shutil.which("docker")
+        if docker is None:
+            self.fail("Docker is required to create the stale destination image.")
+        registry = "localhost:5000"
+        repository = "ecr-publish-fixture"
+        tag = self.root.name
+        destination = f"{registry}/{repository}:{tag}"
+        build = subprocess.run(
+            [docker, "build", "--tag", destination, "-"],
+            input="FROM scratch\nLABEL fixture=ecr-publish\n",
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(0, build.returncode, build.stderr)
+        self.addCleanup(
+            subprocess.run, [docker, "image", "rm", destination],
+            check=True, capture_output=True, timeout=10,
+        )
+
+        result = self.publish(
+            ECR_SOURCE_IMAGE="--help",
+            ECR_REGISTRY=registry,
+            ECR_REPOSITORY=repository,
+            ECR_TAG=tag,
+            TEST_REAL_DOCKER=docker,
+        )
+
+        self.assertEqual(["tag"], [json.loads(line)[0] for line in self.calls.read_text().splitlines()])
+        self.assertNotEqual(0, result.returncode)
         self.assertFalse(self.output.exists())
         self.assertFalse(self.summary.exists())
 
