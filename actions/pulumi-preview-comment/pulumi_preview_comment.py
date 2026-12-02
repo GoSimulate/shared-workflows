@@ -98,6 +98,48 @@ def safe(value: str) -> str:
     return html.escape(value.replace("\r", " ").replace("\n", " "), quote=True)
 
 
+def validate_urn(value: object) -> None:
+    if not isinstance(value, str) or not value.startswith("urn:pulumi:"):
+        raise ValueError("expected a Pulumi resource URN")
+    parts = value.split("::", 3)
+    if len(parts) != 4 or len(parts[2].rsplit("$", 1)[-1].split(":", 2)) != 3:
+        raise ValueError("resource URN must contain a qualified type and name")
+
+
+def validate_digest(value: object) -> Digest:
+    if not isinstance(value, dict) or (value and not value.keys() & {
+        "steps", "diagnostics", "config", "duration", "changeSummary", "maybeCorrupt",
+    }):
+        raise ValueError("expected a Pulumi preview digest")
+    steps = value.get("steps", [])
+    diagnostics = value.get("diagnostics", [])
+    if not isinstance(steps, list) or not isinstance(diagnostics, list):
+        raise ValueError("steps and diagnostics must be arrays")
+    for step in steps:
+        if not isinstance(step, dict) or not isinstance(step.get("op"), str):
+            raise ValueError("each step must have an operation")
+        urn = step.get("urn")
+        validate_urn(urn)
+        for key in ("oldState", "newState"):
+            state = step.get(key)
+            if state is not None and (not isinstance(state, dict) or
+                                      not isinstance(state.get("parent", ""), str)):
+                raise ValueError("resource states must contain a string parent")
+            if state and state.get("parent"):
+                validate_urn(state["parent"])
+        for key in ("diffReasons", "replaceReasons"):
+            reasons = step.get(key)
+            if reasons is not None and (not isinstance(reasons, list) or
+                                        not all(isinstance(item, str) for item in reasons)):
+                raise ValueError("property reasons must be arrays of strings")
+        if step.get("detailedDiff") is not None and not isinstance(step["detailedDiff"], dict):
+            raise ValueError("detailedDiff must be an object")
+    if not all(isinstance(item, dict) and isinstance(item.get("severity", ""), str)
+               for item in diagnostics):
+        raise ValueError("diagnostics must be objects with string severities")
+    return cast(Digest, value)
+
+
 def resources_from_digest(digest: Digest) -> tuple[dict[str, Resource], set[str]]:
     resources: dict[str, Resource] = {}
     changed: set[str] = set()
@@ -262,7 +304,7 @@ def publish_comment(body: str, pull_request: PullRequest, repository_url: str, t
         comments, page = api_request(page, token)
         for comment in cast(list[Comment], comments):
             user = comment["user"]
-            if user and user["login"] == "github-actions[bot]" and marker in (comment["body"] or ""):
+            if user and user["login"] == "github-actions[bot]" and (comment["body"] or "").split("\n", 1)[0] == marker:
                 api_request(f"{repository_url}/issues/comments/{comment['id']}", token, "PATCH", body)
                 return
     api_request(url, token, "POST", body)
@@ -279,9 +321,7 @@ def main() -> int:
         try:
             path = Path(os.environ["PULUMI_PREVIEW_DIGEST_PATH"])
             result = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(result, dict):
-                raise ValueError("expected a Pulumi preview JSON object")
-            digest = cast(Digest, result)
+            digest = validate_digest(result)
         except (OSError, ValueError) as error:
             print(f"Could not read the Pulumi preview digest: {error}", file=sys.stderr)
             exit_code = 1

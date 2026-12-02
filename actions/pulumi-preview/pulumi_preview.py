@@ -61,7 +61,7 @@ def main() -> int:
         finally:
             # Pulumi may leave its last stderr line unterminated.
             print(f"\n::{token}::", file=sys.stderr, flush=True)
-    return result.returncode
+    return result.returncode if result.returncode >= 0 else 128 - result.returncode
 
 
 if __name__ == "__main__":

@@ -228,7 +228,9 @@ providers, and prepares any stack configuration before calling it.
 | `refresh` | `'true'` | Refresh resource state before previewing. |
 | `suppress-outputs` | `'true'` | Suppress the display of stack outputs. |
 
-The `digest-path` output identifies a separate JSON file for each invocation.
+The `digest-path` output identifies a separate file capturing Pulumi stdout for
+each invocation. Successful previews produce JSON; failed previews may leave
+the file empty.
 The action validates the stack name before creating the file. It sets the output
 before invoking Pulumi and preserves both the output and Pulumi's exit status
 on failure. The action prints error diagnostics without printing the full
