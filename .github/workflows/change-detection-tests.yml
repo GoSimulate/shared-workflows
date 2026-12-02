@@ -3,12 +3,12 @@ name: Change detection tests
 on:
   pull_request:
     paths:
-      - 'actions/change-detection/tests/**'
+      - 'actions/change-detection/**'
       - '.github/workflows/change-detection-tests.yml'
   push:
     branches: [main]
     paths:
-      - 'actions/change-detection/tests/**'
+      - 'actions/change-detection/**'
       - '.github/workflows/change-detection-tests.yml'
 
 permissions:
