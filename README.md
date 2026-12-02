@@ -1,2 +1,91 @@
-# shared-workflows
-Shared GitHub Actions workflows for GoSimulate
+# Shared actions
+
+Composite GitHub Actions for GoSimulate CI and CD. Call an action with
+`GoSimulate/shared-workflows/actions/<name>@main`.
+
+The calling workflow controls triggers, job permissions, runners, and job
+dependencies. The examples below use Linux runners. Secret scanning requires
+Docker. Python scripts run through uv, which the actions install when needed.
+
+## Canonical file guard
+
+`actions/canonical-file-guard` rejects pull request changes to files marked
+`gosim-canonical` in the base checkout's Git attributes. It creates or updates a
+PR comment listing those files, and removes the comment when they are restored.
+Canonical file changes belong in `GoSimulate/github-infra`.
+
+The action checks out the repository itself. Run it on `pull_request_target`
+so it reads the base repository's attributes and can comment on the PR. It has
+no inputs or outputs.
+
+```yaml
+on: pull_request_target
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  canonical-files:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: GoSimulate/shared-workflows/actions/canonical-file-guard@main
+```
+
+## Secret scan
+
+`actions/secret-scan` checks out the repository with full history and scans it
+with Gitleaks in Docker. Findings are redacted, and a scan failure fails the
+action. It has no inputs or outputs.
+
+Job permissions and steps:
+
+```yaml
+permissions:
+  contents: read
+steps:
+  - uses: GoSimulate/shared-workflows/actions/secret-scan@main
+```
+
+## Change detection
+
+`actions/change-detection` checks out the repository and detects changes in
+named groups of Git paths. Pull requests compare the merge base with the PR
+head. Pushes compare the before and after commits. Manual runs select every
+group. Other event types fail.
+
+| Input | Required | Meaning |
+| --- | --- | --- |
+| `groups` | Yes | YAML mapping of group names to non-empty lists of Git pathspecs. |
+
+The `changes` output is a JSON object such as
+`{"application":true,"infrastructure":false}`. Patterns use Git pathspec
+semantics, including exclusions such as `:(exclude)src/generated/**`.
+
+This example exposes the result to later jobs:
+
+```yaml
+on: [pull_request, push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    outputs:
+      changes: ${{ steps.changes.outputs.changes }}
+    steps:
+      - uses: GoSimulate/shared-workflows/actions/change-detection@main
+        id: changes
+        with:
+          groups: |
+            application:
+              - src/**
+              - global.json
+            infrastructure:
+              - infra/**
+  application:
+    needs: select
+    if: fromJSON(needs.select.outputs.changes).application
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: echo 'Application changes selected'
+```

@@ -36,10 +36,4 @@ jobs:
       - name: Verify the action output
         env:
           CHANGES: ${{ steps.changes.outputs.changes }}
-        run: |
-          uv run --no-project python - <<'PY'
-          import json
-          import os
-
-          assert json.loads(os.environ["CHANGES"]) == {"action": True, "unrelated": False}
-          PY
+        run: jq -e '. == {"action":true,"unrelated":false}' <<< "$CHANGES"
