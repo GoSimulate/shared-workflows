@@ -1,0 +1,80 @@
+name: Pulumi preview tests
+
+on:
+  pull_request:
+    paths:
+      - 'actions/ensure-uv/**'
+      - 'actions/pulumi-preview/**'
+      - 'actions/pulumi-preview-comment/**'
+      - '.github/workflows/pulumi-preview-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'actions/ensure-uv/**'
+      - 'actions/pulumi-preview/**'
+      - 'actions/pulumi-preview-comment/**'
+      - '.github/workflows/pulumi-preview-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    env:
+      PULUMI_CONFIG_PASSPHRASE: ''
+      PULUMI_SKIP_UPDATE_CHECK: 'true'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./actions/ensure-uv
+      - name: Run preview tests
+        run: uv run --no-project python -m unittest discover -s actions/pulumi-preview/tests -v
+      - name: Run preview comment tests
+        run: uv run --no-project python -m unittest discover -s actions/pulumi-preview-comment/tests -v
+      - uses: pulumi/actions@v7.0.0
+        with:
+          pulumi-version: '3.273.0'
+      - name: Prepare a local Pulumi stack
+        shell: bash
+        run: |
+          export PULUMI_HOME="$RUNNER_TEMP/pulumi-preview-home"
+          echo "PULUMI_HOME=$PULUMI_HOME" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/pulumi-preview-backend" "$RUNNER_TEMP/pulumi-preview-project"
+          cd "$RUNNER_TEMP/pulumi-preview-project"
+          printf 'name: preview-test\nruntime: yaml\n' > Pulumi.yaml
+          pulumi login "file://$RUNNER_TEMP/pulumi-preview-backend" --non-interactive
+          pulumi stack init smoke --non-interactive
+      - name: Preview the local stack
+        id: preview
+        uses: ./actions/pulumi-preview
+        with:
+          stack: smoke
+          working-directory: ${{ runner.temp }}/pulumi-preview-project
+      - name: Preview a missing stack
+        id: missing
+        continue-on-error: true
+        uses: ./actions/pulumi-preview
+        with:
+          stack: missing
+          working-directory: ${{ runner.temp }}/pulumi-preview-project
+          refresh: 'false'
+          suppress-outputs: 'false'
+      - name: Verify both outcomes and their digests
+        shell: bash
+        env:
+          DIGEST: ${{ steps.preview.outputs.digest-path }}
+          FAILED_DIGEST: ${{ steps.missing.outputs.digest-path }}
+          MISSING_OUTCOME: ${{ steps.missing.outcome }}
+        run: |
+          jq -e 'any(.steps[]; .op == "create" and (.urn | contains("pulumi:pulumi:Stack")))' "$DIGEST"
+          [[ "$MISSING_OUTCOME" == failure && -f "$FAILED_DIGEST" && "$DIGEST" != "$FAILED_DIGEST" ]]
+      - name: Report the local stack preview in the job summary
+        if: github.event_name == 'push'
+        uses: ./actions/pulumi-preview-comment
+        with:
+          stack: smoke
+          outcome: ${{ steps.preview.outcome }}
+          digest-path: ${{ steps.preview.outputs.digest-path }}
