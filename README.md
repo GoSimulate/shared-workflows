@@ -215,3 +215,61 @@ association, the action checks that the run's source repository and branch
 match a single open PR with the artifact's PR number. The action reads the
 results without checking out or executing the PR's code.
 
+## Pulumi preview
+
+`actions/pulumi-preview` previews a prepared Pulumi stack and captures its JSON
+digest. The caller installs Pulumi, authenticates to the backend and cloud
+providers, and prepares any stack configuration before calling it.
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `stack` | Required | Stack to preview. |
+| `working-directory` | `.` | Directory containing the Pulumi project. |
+| `refresh` | `'true'` | Refresh resource state before previewing. |
+| `suppress-outputs` | `'true'` | Suppress the display of stack outputs. |
+
+The `digest-path` output identifies a separate JSON file for each invocation.
+It is set before Pulumi runs and remains available when the command fails.
+The action preserves Pulumi's exit status and prints error diagnostics without
+printing the full state digest.
+
+These steps follow the caller's checkout, SDK setup, and authentication steps:
+
+```yaml
+- uses: pulumi/actions@v7.0.0
+  with:
+    pulumi-version: '3.273.0'
+- uses: GoSimulate/shared-workflows/actions/pulumi-preview@main
+  id: preview
+  with:
+    stack: production
+    working-directory: infra
+```
+
+## Pulumi preview comment
+
+`actions/pulumi-preview-comment` writes a job summary and updates the PR's
+preview comment. It groups changed resources in an expandable tree, shows
+changed property names, and omits property values. It has no outputs.
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `stack` | Required | Stack name used in the heading and comment marker. |
+| `outcome` | Required | `success`, `failure`, or `skipped`. |
+| `digest-path` | Empty | Preview JSON file. Required for `success`. |
+
+Grant the job `pull-requests: write`, then append this step to the preview:
+
+```yaml
+- uses: GoSimulate/shared-workflows/actions/pulumi-preview-comment@main
+  if: ${{ !cancelled() }}
+  with:
+    stack: production
+    outcome: ${{ steps.preview.outcome }}
+    digest-path: ${{ steps.preview.outputs.digest-path }}
+```
+
+Failure and skipped reports do not require a digest. Outside a PR event, the
+action writes only the job summary. If the PR head has changed or GitHub denies
+comment permission, the summary remains available. Comments use `github.token`,
+independently of credentials passed to the preview step.

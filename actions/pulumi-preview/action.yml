@@ -1,0 +1,37 @@
+name: Pulumi preview
+description: Preview a prepared Pulumi stack and capture the JSON digest.
+
+inputs:
+  stack:
+    description: Pulumi stack name.
+    required: true
+  working-directory:
+    description: Directory containing the Pulumi project.
+    default: '.'
+  refresh:
+    description: Refresh resource state before previewing.
+    default: 'true'
+  suppress-outputs:
+    description: Suppress the display of stack outputs.
+    default: 'true'
+
+outputs:
+  digest-path:
+    description: Path to the JSON digest captured from Pulumi.
+    value: ${{ steps.preview.outputs.digest-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Ensure uv is available
+      uses: $/actions/ensure-uv
+    - name: Preview infrastructure
+      id: preview
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PULUMI_PREVIEW_STACK: ${{ inputs.stack }}
+        PULUMI_PREVIEW_REFRESH: ${{ inputs.refresh }}
+        PULUMI_PREVIEW_SUPPRESS_OUTPUTS: ${{ inputs.suppress-outputs }}
+        PULUMI_ENABLE_STREAMING_JSON_PREVIEW: 'false'
+      run: uv run --script "$GITHUB_ACTION_PATH/pulumi_preview.py"
