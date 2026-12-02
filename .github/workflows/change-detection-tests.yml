@@ -1,0 +1,45 @@
+name: Change detection tests
+
+on:
+  pull_request:
+    paths:
+      - 'actions/change-detection/tests/**'
+      - '.github/workflows/change-detection-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'actions/change-detection/tests/**'
+      - '.github/workflows/change-detection-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.3.0
+      - name: Run change detection tests
+        run: uv run --no-project python -m unittest discover -s actions/change-detection/tests -v
+      - name: Exercise the action
+        id: changes
+        uses: ./actions/change-detection
+        with:
+          groups: |
+            action:
+              - actions/change-detection/**
+              - .github/workflows/change-detection-tests.yml
+            unrelated:
+              - path-that-is-not-present/**
+      - name: Verify the action output
+        env:
+          CHANGES: ${{ steps.changes.outputs.changes }}
+        run: |
+          uv run --no-project python - <<'PY'
+          import json
+          import os
+
+          assert json.loads(os.environ["CHANGES"]) == {"action": True, "unrelated": False}
+          PY
