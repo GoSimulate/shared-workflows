@@ -1,0 +1,38 @@
+name: Change detection
+description: Detect changes in named groups of Git paths.
+
+inputs:
+  groups:
+    description: A YAML mapping of group names to non-empty lists of Git pathspecs.
+    required: true
+
+outputs:
+  changes:
+    description: A JSON object mapping each group name to a boolean indicating changes.
+    value: ${{ steps.detect.outputs.changes }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Check for uv
+      id: uv
+      shell: bash
+      run: |
+        if command -v uv >/dev/null 2>&1; then
+          echo 'installed=true' >> "$GITHUB_OUTPUT"
+        else
+          echo 'installed=false' >> "$GITHUB_OUTPUT"
+        fi
+    - name: Install uv
+      if: steps.uv.outputs.installed == 'false'
+      uses: astral-sh/setup-uv@v10.3.0
+    - name: Detect changed groups
+      id: detect
+      shell: bash
+      env:
+        CHANGE_GROUPS: ${{ inputs.groups }}
+      run: uv run --script "$GITHUB_ACTION_PATH/detect_changes.py"
