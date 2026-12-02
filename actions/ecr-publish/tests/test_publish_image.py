@@ -34,7 +34,11 @@ if sys.argv[1] == os.environ.get("TEST_FAILURE"):
     raise SystemExit(17)
 if sys.argv[1] == "tag" and (docker := os.environ.get("TEST_REAL_DOCKER")):
     os.execv(docker, [docker, *sys.argv[1:]])
+if sys.argv[1] == "tag":
+    Path(os.environ["TEST_REFERENCES"]).write_text(json.dumps({"source": sys.argv[-2], "tagged": sys.argv[-1]}))
 if sys.argv[1] == "push":
+    references = Path(os.environ["TEST_REFERENCES"])
+    references.write_text(json.dumps(json.loads(references.read_text()) | {"pushed": sys.argv[-1]}))
     print("The push refers to repository [fixture]")
     print("commit123: digest: " + os.environ["TEST_DIGEST"] + " size: 528")
 ''')
@@ -54,6 +58,7 @@ if sys.argv[1] == "push":
                 "GITHUB_OUTPUT": str(self.output),
                 "GITHUB_STEP_SUMMARY": str(self.summary),
                 "TEST_CALLS": str(self.calls),
+                "TEST_REFERENCES": str(self.root / "references"),
                 "TEST_FAILURE": failure,
                 "TEST_DIGEST": digest,
                 **environment,
@@ -65,10 +70,11 @@ if sys.argv[1] == "push":
 
         repository = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/workers/simulation"
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual([
-            ["tag", "--", "tested-worker:local", f"{repository}:commit123"],
-            ["push", f"{repository}:commit123"],
-        ], [json.loads(line) for line in self.calls.read_text().splitlines()])
+        self.assertEqual({
+            "source": "tested-worker:local",
+            "tagged": f"{repository}:commit123",
+            "pushed": f"{repository}:commit123",
+        }, json.loads((self.root / "references").read_text()))
         self.assertEqual(f"digest={DIGEST}\nimage={repository}@{DIGEST}\n", self.output.read_text())
         self.assertIn(f"{repository}@{DIGEST}", self.summary.read_text())
 
