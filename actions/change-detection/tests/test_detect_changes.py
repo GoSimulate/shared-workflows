@@ -48,6 +48,16 @@ class DetectChangesTests(unittest.TestCase):
         self.git("commit", "-m", message)
         return self.git("rev-parse", "HEAD")
 
+    def bare_remote(self) -> Path:
+        remote = self.root / "remote.git"
+        self.git("clone", "--bare", "--no-local", str(self.repository), str(remote))
+        return remote
+
+    def use_fresh_clone(self, remote: Path) -> None:
+        clone = self.root / "fresh clone"
+        self.git("clone", "--no-local", "--single-branch", str(remote), str(clone))
+        self.repository = clone
+
     def run_action(self, event_name: str, event: dict[str, object], groups: str | None = None) -> subprocess.CompletedProcess[str]:
         event_path = self.root / "event.json"
         event_path.write_text(json.dumps(event))
@@ -133,6 +143,23 @@ class DetectChangesTests(unittest.TestCase):
         result = self.run_pr(head)
         self.assertEqual({"application": True, "infrastructure": False}, self.selection(result))
 
+    def test_a_pr_fetches_missing_base_and_head_commits(self) -> None:
+        self.git("switch", "-c", "pull-request-base")
+        self.write("infra/stack.txt")
+        self.base = self.commit("Advance target stack")
+        self.git("switch", "-c", "pull-request-head", "main")
+        self.write("src/application.txt")
+        head = self.commit("Change application")
+        self.git("switch", "main")
+        self.use_fresh_clone(self.bare_remote())
+        for sha in (self.base, head):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.git("cat-file", "-t", sha)
+
+        result = self.run_pr(head)
+
+        self.assertEqual({"application": True, "infrastructure": False}, self.selection(result))
+
     def test_a_push_compares_all_commits_in_the_push(self) -> None:
         self.write("src/application.txt")
         self.commit("Change application")
@@ -140,6 +167,22 @@ class DetectChangesTests(unittest.TestCase):
         head = self.commit("Change stack")
         result = self.run_action("push", {"before": self.base, "after": head})
         self.assertEqual({"application": True, "infrastructure": True}, self.selection(result))
+
+    def test_a_force_push_fetches_the_previous_tip_in_a_fresh_clone(self) -> None:
+        self.write("src/application.txt", "previous tip\n")
+        before = self.commit("Change application on the original branch")
+        remote = self.bare_remote()
+        self.git("reset", "--hard", self.base)
+        self.write("notes.txt")
+        after = self.commit("Replace the original branch history")
+        self.git("push", "--force", str(remote), "main")
+        self.use_fresh_clone(remote)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.git("cat-file", "-t", before)
+
+        result = self.run_action("push", {"before": before, "after": after})
+
+        self.assertEqual({"application": True, "infrastructure": False}, self.selection(result))
 
     def test_a_new_branch_push_compares_against_an_empty_tree(self) -> None:
         result = self.run_action("push", {"before": "0" * 40, "after": self.base})
@@ -168,6 +211,16 @@ class DetectChangesTests(unittest.TestCase):
     def test_an_invalid_comparison_fails_without_writing_outputs(self) -> None:
         result = self.run_action("push", {"before": "missing-commit", "after": self.base})
         self.assertNotEqual(0, result.returncode)
+        self.assertIn("Invalid comparison commit SHA 'missing-commit'", result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_a_failed_fetch_reports_the_missing_sha_without_writing_outputs(self) -> None:
+        self.use_fresh_clone(self.bare_remote())
+        missing = "1" * 40
+        result = self.run_action("push", {"before": missing, "after": self.base})
+
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn(f"Could not fetch comparison commit {missing}", result.stderr)
         self.assertFalse(self.output.exists())
 
     def test_an_unsupported_event_fails_without_writing_outputs(self) -> None:
@@ -184,6 +237,19 @@ class DetectChangesTests(unittest.TestCase):
         result = self.run_action("workflow_dispatch", {}, "application: []\n")
         self.assertNotEqual(0, result.returncode)
         self.assertFalse(self.output.exists())
+
+    def test_duplicate_group_names_are_rejected(self) -> None:
+        result = self.run_action("workflow_dispatch", {}, 'application: [src/**]\n"application": [infra/**]\n')
+
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Duplicate group name 'application'", result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_a_yaml_merge_can_supply_group_defaults(self) -> None:
+        self.write("src/application.txt")
+        result = self.run_pr(self.commit("Change application"), "<<: {application: [infra/**]}\napplication: [src/**]\n")
+
+        self.assertEqual({"application": True}, self.selection(result))
 
 
 if __name__ == "__main__":
