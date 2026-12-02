@@ -1,0 +1,51 @@
+name: Ensure uv tests
+
+on:
+  pull_request:
+    paths:
+      - 'actions/ensure-uv/**'
+      - '.github/workflows/ensure-uv-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'actions/ensure-uv/**'
+      - '.github/workflows/ensure-uv-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    container: ubuntu:24.04
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        uv: [missing, existing]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Verify uv is initially absent
+        shell: bash
+        run: '! command -v uv'
+      - name: Provide an existing uv executable
+        if: matrix.uv == 'existing'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/existing-uv"
+          printf '#!/bin/sh\nprintf "existing-uv-fixture\\n"\n' > "$RUNNER_TEMP/existing-uv/uv"
+          chmod +x "$RUNNER_TEMP/existing-uv/uv"
+          echo "$RUNNER_TEMP/existing-uv" >> "$GITHUB_PATH"
+      - name: Ensure uv is available
+        uses: ./actions/ensure-uv
+      - name: Verify a missing uv was installed
+        if: matrix.uv == 'missing'
+        shell: bash
+        run: |
+          version="$(uv --version)"
+          [[ "$version" == uv\ * ]]
+      - name: Verify an existing uv was preserved
+        if: matrix.uv == 'existing'
+        shell: bash
+        run: |
+          [[ "$(command -v uv)" == "$RUNNER_TEMP/existing-uv/uv" ]]
+          [[ "$(uv --version)" == existing-uv-fixture ]]

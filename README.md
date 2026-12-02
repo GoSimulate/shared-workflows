@@ -94,3 +94,15 @@ jobs:
       - run: echo 'Application changes selected'
 ```
 
+## Ensure uv
+
+`actions/ensure-uv` checks whether `uv` is on `PATH`. If it is absent, the
+action installs it with `astral-sh/setup-uv`. An existing installation is left
+unchanged, including its version. It has no inputs or outputs and does not
+require a repository checkout.
+
+```yaml
+steps:
+  - uses: GoSimulate/shared-workflows/actions/ensure-uv@main
+  - run: uv --version
+```
