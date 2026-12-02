@@ -157,6 +157,25 @@ class PulumiPreviewCommentTests(unittest.TestCase):
         self.assertIn("No resource changes.", body)
         self.assertNotIn("stable", body)
 
+    def test_large_preview_posts_manual_preview_message(self) -> None:
+        self.digest.write_text(json.dumps({
+            "steps": [
+                {"op": "create", "urn": f"urn:pulumi:prototype::project::aws:s3/bucket:Bucket::{index}-{'é' * 500}"}
+                for index in range(100)
+            ],
+        }), encoding="utf-8")
+
+        result = self.report("success")
+
+        expected = (
+            f"{MARKER}\n## Pulumi preview · prototype\n\n"
+            "The preview is too long to display here. Run the Pulumi preview manually to view the full result.\n\n"
+            f"[Workflow run]({RUN_URL})\n"
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual([("POST", COMMENTS, expected)], self.api.mutations)
+        self.assertEqual(expected, self.summary.read_text(encoding="utf-8"))
+
     def test_failed_preview_reports_failure_even_if_the_digest_is_partial(self) -> None:
         self.digest.write_text('{"steps":[', encoding="utf-8")
 

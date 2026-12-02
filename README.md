@@ -251,6 +251,7 @@ These steps follow the caller's checkout, SDK setup, and authentication steps:
 `actions/pulumi-preview-comment` writes a job summary and updates the PR's
 preview comment. It groups changed resources in an expandable tree, shows
 changed property names, and omits property values. It has no outputs.
+If the report is too long, it asks the user to run the preview manually.
 
 | Input | Default | Meaning |
 | --- | --- | --- |

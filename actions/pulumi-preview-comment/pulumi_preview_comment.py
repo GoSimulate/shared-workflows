@@ -21,6 +21,7 @@ UNCHANGED = {"same", "read", "refresh"}
 REPLACEMENT = {"replace", "create-replacement", "delete-replaced", "read-replacement"}
 ORDER = {"replace": 0, "delete": 1, "update": 2, "create": 3}
 SYMBOL = {"replace": "↻", "delete": "−", "update": "~", "create": "+"}
+MAX_COMMENT_BYTES = 65_536
 
 
 Outcome = Literal["success", "failure", "skipped"]
@@ -217,7 +218,14 @@ def render_comment(stack: str, outcome: Outcome, digest: Digest | None, run_url:
         if warning_count:
             lines.extend(["", f"{warning_count} preview warning(s)."])
         lines.extend(["", f"[Workflow run]({run_url}) · Property values are omitted from this comment."])
-    return "\n".join(lines) + "\n"
+    body = "\n".join(lines) + "\n"
+    if len(body.encode("utf-8")) > MAX_COMMENT_BYTES:
+        return "\n".join([
+            *lines[:3],
+            "The preview is too long to display here. Run the Pulumi preview manually to view the full result.",
+            "", f"[Workflow run]({run_url})", "",
+        ])
+    return body
 
 
 def api_request(
