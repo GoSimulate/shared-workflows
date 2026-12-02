@@ -22,6 +22,8 @@ class CommentApi(ThreadingHTTPServer):
         self.pages: list[list[dict[str, object]]] = [[], []]
         self.mutations: list[tuple[str, str, str]] = []
         self.mutation_response = 200
+        self.error_headers: dict[str, str] = {}
+        self.error_message = "Resource not accessible by integration"
 
     @property
     def url(self) -> str:
@@ -58,7 +60,12 @@ class CommentHandler(BaseHTTPRequestHandler):
             self.server.mutations.append((self.command, self.path, payload["body"]))
             self.respond({})
         else:
-            self.send_error(self.server.mutation_response)
+            self.send_response(self.server.mutation_response)
+            self.send_header("Content-Type", "application/json")
+            for name, value in self.server.error_headers.items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(json.dumps({"message": self.server.error_message}).encode())
 
     do_POST = mutate
     do_PATCH = mutate
@@ -105,8 +112,11 @@ class PulumiPreviewCommentTests(unittest.TestCase):
         )
 
     def test_changes_are_grouped_and_values_stay_out_of_summary_and_comment(self) -> None:
-        parent = "urn:pulumi:prototype::project::aws:ecs/service:Service::parent"
-        worker = "urn:pulumi:prototype::project::aws:ecs/taskDefinition:TaskDefinition::<worker>"
+        parent = "urn:pulumi:prototype::project::local:app:Component$aws:ecs/service:Service::parent"
+        worker = (
+            "urn:pulumi:prototype::project::"
+            "local:app:Component$aws:ecs/service:Service$aws:ecs/taskDefinition:TaskDefinition::<worker>::blue"
+        )
         self.digest.write_text(json.dumps({
             "steps": [
                 {"op": "same", "urn": parent},
@@ -134,7 +144,8 @@ class PulumiPreviewCommentTests(unittest.TestCase):
         self.assertIn("**2 resources change:** ↻ 1 replace · + 1 create", body)
         self.assertIn("AWS / ECS/SERVICE", body)
         self.assertIn("AWS / S3/BUCKET", body)
-        self.assertLess(body.index("<code>parent</code>"), body.index("<code>&lt;worker&gt;</code>"))
+        worker_label = "<code>&lt;worker&gt;::blue</code> <small>↻ replace · aws:ecs/taskDefinition:TaskDefinition"
+        self.assertLess(body.index("<code>parent</code>"), body.index(worker_label))
         self.assertIn("Changed: <code>containerDefinitions</code>, <code>containerDefinitions.image</code>", body)
         self.assertIn("1 preview warning(s).", body)
         self.assertNotIn("fixture-", body)
@@ -186,13 +197,17 @@ class PulumiPreviewCommentTests(unittest.TestCase):
         self.assertEqual([("POST", COMMENTS, body)], self.api.mutations)
         self.assertIn(f"**Preview failed.** [Open the workflow run]({RUN_URL})", body)
 
-    def test_skipped_preview_reports_the_reason_without_a_digest(self) -> None:
+    def test_skipped_preview_reports_the_outcome_without_a_digest(self) -> None:
         result = self.report("skipped")
 
         self.assertEqual(0, result.returncode, result.stderr)
         body = self.summary.read_text(encoding="utf-8")
         self.assertEqual([("POST", COMMENTS, body)], self.api.mutations)
-        self.assertIn("Preview skipped: no infrastructure files changed.", body)
+        self.assertEqual(
+            f"{MARKER}\n## Pulumi preview · prototype\n\n"
+            f"Preview skipped. [Open the workflow run]({RUN_URL}).\n",
+            body,
+        )
 
     def test_unreadable_digest_for_successful_command_reports_failure_and_fails_the_step(self) -> None:
         self.digest.write_text('{"steps":[', encoding="utf-8")
@@ -216,6 +231,7 @@ class PulumiPreviewCommentTests(unittest.TestCase):
 
     def test_denied_comment_preserves_the_job_summary(self) -> None:
         self.api.mutation_response = 403
+        self.api.error_headers = {"X-RateLimit-Remaining": "42"}
 
         result = self.report("failure")
 
@@ -223,6 +239,24 @@ class PulumiPreviewCommentTests(unittest.TestCase):
         self.assertIn("GitHub denied permission", result.stderr)
         self.assertEqual([], self.api.mutations)
         self.assertIn("**Preview failed.**", self.summary.read_text(encoding="utf-8"))
+
+    def test_rate_limited_comment_fails_the_step_and_preserves_the_summary(self) -> None:
+        self.api.mutation_response = 403
+        for headers, message in (
+            ({"X-RateLimit-Remaining": "0"}, "Forbidden"),
+            ({"Retry-After": "60"}, "Forbidden"),
+            ({"X-RateLimit-Remaining": "42"}, "You have exceeded a secondary rate limit."),
+        ):
+            with self.subTest(headers=headers, message=message):
+                self.api.error_headers = headers
+                self.api.error_message = message
+                self.summary.unlink(missing_ok=True)
+
+                result = self.report("skipped")
+
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertIn("GitHub rate-limited the preview comment request (HTTP 403).", result.stderr)
+                self.assertIn("Preview skipped.", self.summary.read_text(encoding="utf-8"))
 
     def test_run_outside_a_pull_request_writes_only_the_job_summary(self) -> None:
         self.event.write_text("{}", encoding="utf-8")

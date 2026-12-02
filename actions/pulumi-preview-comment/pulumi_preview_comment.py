@@ -78,11 +78,11 @@ class Resource:
 
     @property
     def name(self) -> str:
-        return self.urn.rsplit("::", 1)[-1]
+        return self.urn.split("::", 3)[3]
 
     @property
     def type(self) -> str:
-        return self.urn.rsplit("::", 2)[-2]
+        return self.urn.split("::", 3)[2].rsplit("$", 1)[-1]
 
     @property
     def change(self) -> str:
@@ -196,7 +196,7 @@ def render_tree(
 def render_comment(stack: str, outcome: Outcome, digest: Digest | None, run_url: str) -> str:
     lines = [f"<!-- pulumi-preview:{safe(stack)} -->", f"## Pulumi preview · {safe(stack)}", ""]
     if outcome == "skipped":
-        lines.append(f"Preview skipped: no infrastructure files changed. [Open the workflow run]({run_url}).")
+        lines.append(f"Preview skipped. [Open the workflow run]({run_url}).")
     elif digest is None:
         lines.append(f"**Preview failed.** [Open the workflow run]({run_url}) for the error.")
     else:
@@ -301,6 +301,15 @@ def main() -> int:
     except HTTPError as error:
         if error.code != 403:
             raise
+        with error:
+            rate_limited = (
+                error.headers.get("X-RateLimit-Remaining") == "0"
+                or "Retry-After" in error.headers
+                or b"rate limit" in error.read().lower()
+            )
+        if rate_limited:
+            print("GitHub rate-limited the preview comment request (HTTP 403).", file=sys.stderr)
+            return 1
         print("GitHub denied permission to publish the preview comment; the job summary has the result.", file=sys.stderr)
     return exit_code
 
