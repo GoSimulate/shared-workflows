@@ -1,0 +1,83 @@
+name: ECR publish tests
+
+on:
+  pull_request:
+    paths:
+      - 'actions/ensure-uv/**'
+      - 'actions/ecr-publish/**'
+      - '.github/workflows/ecr-publish-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'actions/ensure-uv/**'
+      - 'actions/ecr-publish/**'
+      - '.github/workflows/ecr-publish-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    services:
+      registry:
+        image: registry:2
+        ports:
+          - 5000/tcp
+    env:
+      AWS_ACCESS_KEY_ID: fixture
+      AWS_SECRET_ACCESS_KEY: fixture
+      AWS_EC2_METADATA_DISABLED: 'true'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./actions/ensure-uv
+      - name: Run publish tests
+        run: uv run --no-project python -m unittest discover -s actions/ecr-publish/tests -v
+      - name: Prepare the local image and ECR login fixture
+        shell: bash
+        env:
+          TEST_REGISTRY: localhost:${{ job.services.registry.ports[5000] }}
+          TEST_ENDPOINT_FILE: ${{ runner.temp }}/ecr-endpoint
+        run: |
+          printf 'FROM scratch\nLABEL fixture=ecr-publish\n' | docker build -t ecr-publish-fixture:local -
+          uv run --no-project python actions/ecr-publish/tests/ecr_login_fixture.py &
+          echo "$!" > "$RUNNER_TEMP/ecr-fixture.pid"
+          for attempt in {1..50}; do
+            if [[ -s "$TEST_ENDPOINT_FILE" ]]; then
+              echo "AWS_ENDPOINT_URL_ECR=$(cat "$TEST_ENDPOINT_FILE")" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 0.1
+          done
+          echo 'ECR login fixture did not start.' >&2
+          exit 1
+      - name: Publish with existing credentials
+        id: publish
+        uses: ./actions/ecr-publish
+        with:
+          image: ecr-publish-fixture:local
+          repository: fixture/nested
+          aws-region: eu-west-1
+      - name: Verify the published image and digest
+        shell: bash
+        env:
+          TEST_REGISTRY: localhost:${{ job.services.registry.ports[5000] }}
+          DIGEST: ${{ steps.publish.outputs.digest }}
+          IMAGE: ${{ steps.publish.outputs.image }}
+        run: |
+          headers=$(curl --fail --silent --show-error --head \
+            -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
+            "http://$TEST_REGISTRY/v2/fixture/nested/manifests/$GITHUB_SHA")
+          registry_digest=$(printf '%s\n' "$headers" | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" {print $2}')
+          [[ "$DIGEST" == "$registry_digest" && "$IMAGE" == "$TEST_REGISTRY/fixture/nested@$DIGEST" ]]
+          docker pull "$IMAGE"
+      - name: Stop the ECR login fixture
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/ecr-fixture.pid" ]]; then
+            kill "$(cat "$RUNNER_TEMP/ecr-fixture.pid")" || true
+          fi
