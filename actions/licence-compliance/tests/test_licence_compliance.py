@@ -26,7 +26,7 @@ class LicenceComplianceTests(unittest.TestCase):
             import sys
             from pathlib import Path
 
-            results = Path(os.environ["ORT_RESULTS_PATH"])
+            results = Path(os.environ["ORT_RESULTS_PATH"]).parent / "ort-results"
             args = sys.argv[1:]
             with (results.parent / "docker.jsonl").open("a") as log:
                 log.write(json.dumps(args) + "\\n")
@@ -37,6 +37,12 @@ class LicenceComplianceTests(unittest.TestCase):
                 data = {"analyzer": {"result": {"packages": [{}]}}}
                 (results / "analyzer-result.json").write_text(json.dumps(data))
             else:
+                (results / "unexpected.txt").write_text("do not publish")
+                (results / "outcome").symlink_to(results.parent / "sentinel")
+                (results / "pr-number").write_text("999")
+                if os.environ.get("SYMLINK_REPORT") == "true":
+                    (results / "evaluation-result.json").symlink_to(results.parent / "sentinel")
+                    sys.exit(0)
                 if os.environ["EVALUATOR_VIOLATIONS"]:
                     data = {"evaluator": {"violations": json.loads(os.environ["EVALUATOR_VIOLATIONS"])}}
                     (results / "evaluation-result.json").write_text(json.dumps(data))
@@ -47,9 +53,11 @@ class LicenceComplianceTests(unittest.TestCase):
     def run_compliance(
         self, *, analysis_status: int = 0, evaluation_status: int = 0,
         violations: list[dict[str, str]] | None = None, curations: str = "",
+        symlink_report: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         environment = os.environ | {
             "ANALYSIS_STATUS": str(analysis_status),
+            "SYMLINK_REPORT": str(symlink_report).lower(),
             "EVALUATION_STATUS": str(evaluation_status),
             "EVALUATOR_VIOLATIONS": "" if violations is None else json.dumps(violations),
             "GITHUB_STEP_SUMMARY": str(self.root / "summary.md"),
@@ -113,6 +121,29 @@ class LicenceComplianceTests(unittest.TestCase):
             ],
             evaluate[-4:],
         )
+
+    def test_evaluator_success_without_report_fails(self) -> None:
+        result = self.run_compliance(evaluation_status=0)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("ORT did not produce an evaluation result.", self.summary())
+
+    def test_symlinked_report_is_not_read_or_published(self) -> None:
+        sentinel = self.root / "sentinel"
+        sentinel.write_text('{"evaluator":{"violations":[]}}')
+        result = self.run_compliance(symlink_report=True)
+        self.assertNotEqual(0, result.returncode)
+        self.assertFalse((self.root / "results" / "evaluation-result.json").exists())
+        self.assertIn("ORT did not produce an evaluation result.", self.summary())
+        self.assertEqual('{"evaluator":{"violations":[]}}', sentinel.read_text())
+
+    def test_only_regular_reports_are_published(self) -> None:
+        sentinel = self.root / "sentinel"
+        sentinel.write_text("unchanged")
+        result = self.run_compliance(violations=[])
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual({"analyzer-result.json", "evaluation-result.json"},
+                         {item.name for item in (self.root / "results").iterdir()})
+        self.assertEqual("unchanged", sentinel.read_text())
 
     def test_evaluator_failure_without_a_result_keeps_its_exit_code(self) -> None:
         result = self.run_compliance(evaluation_status=9)

@@ -7,6 +7,8 @@ import html
 import json
 import os
 import subprocess
+import shutil
+import stat
 from pathlib import Path
 
 
@@ -53,9 +55,23 @@ def write_summary(results: Path, evaluation_status: int) -> None:
             summary.write(f"| {cell(package)} | {cell(licence)} | {cell(message)} |\n")
 
 
+def publish_results(working: Path, published: Path) -> None:
+    for name in ("analyzer-result.json", "evaluation-result.json"):
+        try:
+            descriptor = os.open(working / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            continue
+        with os.fdopen(descriptor, "rb") as source:
+            if stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                with (published / name).open("xb") as target:
+                    shutil.copyfileobj(source, target)
+
+
 def main() -> int:
-    results = Path(os.environ["ORT_RESULTS_PATH"])
-    project = results.parent / "project"
+    published = Path(os.environ["ORT_RESULTS_PATH"])
+    results = published.parent / "ort-results"
+    results.mkdir()
+    project = published.parent / "project"
     subprocess.run(["cp", "-a", f"{os.environ['GITHUB_WORKSPACE']}/.", str(project)], check=True)
 
     analysis = subprocess.run([
@@ -63,6 +79,7 @@ def main() -> int:
         "analyze", "-i", "/project", "-o", "/results", "-f", "JSON",
     ])
     if analysis.returncode:
+        publish_results(results, published)
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
             summary.write("## ORT licence review\n\nORT analysis failed. Check the job log.\n")
         return analysis.returncode
@@ -74,8 +91,9 @@ def main() -> int:
         *(["--package-curations-file", f"/project/{curations}"] if curations else []),
         "--rules-file", f"/project/{os.environ['ORT_RULES_FILE']}",
     ])
-    write_summary(results, evaluation.returncode)
-    return evaluation.returncode
+    publish_results(results, published)
+    write_summary(published, evaluation.returncode)
+    return evaluation.returncode or (0 if (published / "evaluation-result.json").is_file() else 1)
 
 
 if __name__ == "__main__":
