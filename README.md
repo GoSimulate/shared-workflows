@@ -5,7 +5,8 @@ Composite GitHub Actions for GoSimulate CI and CD. Call an action with
 
 The calling workflow controls triggers, job permissions, runners, and job
 dependencies. The examples below use Linux runners. Secret scanning requires
-Docker. Python scripts run through uv, which the actions install when needed.
+Docker. Python actions call the shared `ensure-uv` action before running their
+scripts. Callers do not need a separate uv installation step.
 
 ## Canonical file guard
 

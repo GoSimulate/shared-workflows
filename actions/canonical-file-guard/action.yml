@@ -7,18 +7,8 @@ runs:
     - uses: actions/checkout@v7.0.1
       with:
         fetch-depth: 0
-    - name: Check for uv
-      id: uv
-      shell: bash
-      run: |
-        if command -v uv >/dev/null 2>&1; then
-          echo 'installed=true' >> "$GITHUB_OUTPUT"
-        else
-          echo 'installed=false' >> "$GITHUB_OUTPUT"
-        fi
-    - name: Install uv
-      if: steps.uv.outputs.installed == 'false'
-      uses: astral-sh/setup-uv@v10.3.0
+    - name: Ensure uv is available
+      uses: $/actions/ensure-uv
     - name: Check canonical file changes
       shell: bash
       env:
