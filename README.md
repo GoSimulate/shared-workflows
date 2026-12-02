@@ -283,3 +283,35 @@ comment permission, the summary remains available. If GitHub rate-limits the
 request, the step fails and the summary remains available. Comments use
 `github.token`, independently of credentials passed to the preview step.
 
+## ECR publish
+
+`actions/ecr-publish` logs in to private ECR, tags a local Docker image, and
+pushes it. The caller builds and tests the image first. The ECR repository
+must already exist in the authenticated AWS account.
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `image` | Required | Local Docker image to publish. |
+| `repository` | Required | ECR repository name, without the registry hostname. |
+| `tag` | `${{ github.sha }}` | Tag for the published image. |
+| `aws-region` | Required | AWS region containing the repository. |
+| `role-to-assume` | Empty | OIDC role to assume. Empty uses existing AWS credentials. |
+
+The `digest` output is the digest reported by Docker's successful push. The
+`image` output is the immutable `registry/repository@sha256:...` reference.
+The action also writes the published reference to the job summary.
+
+```yaml
+- uses: GoSimulate/shared-workflows/actions/ecr-publish@main
+  id: publish
+  with:
+    image: worker:tested
+    repository: motor-worker
+    aws-region: eu-west-1
+    role-to-assume: arn:aws:iam::123456789012:role/publish-worker
+```
+
+When `role-to-assume` is supplied, the caller grants the job `id-token: write`.
+When it is empty, the action skips credential configuration. In both cases,
+the credentials need permission to log in to ECR and push to the repository.
+The runner needs Docker and Bash.

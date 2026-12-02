@@ -1,0 +1,55 @@
+name: Publish image to ECR
+description: Log in to ECR, push a local image, and return its immutable reference.
+
+inputs:
+  image:
+    description: Local Docker image to publish.
+    required: true
+  repository:
+    description: ECR repository name in the authenticated account.
+    required: true
+  tag:
+    description: Tag to publish.
+    default: ${{ github.sha }}
+  aws-region:
+    description: AWS region containing the ECR repository.
+    required: true
+  role-to-assume:
+    description: Optional OIDC role ARN. Leave empty to use existing AWS credentials.
+    default: ''
+
+outputs:
+  digest:
+    description: Digest of the pushed image, including the sha256 prefix.
+    value: ${{ steps.publish.outputs.digest }}
+  image:
+    description: Immutable registry/repository@sha256 reference.
+    value: ${{ steps.publish.outputs.image }}
+
+runs:
+  using: composite
+  steps:
+    - name: Assume publishing role
+      if: inputs.role-to-assume != ''
+      uses: aws-actions/configure-aws-credentials@v6.3.2
+      with:
+        role-to-assume: ${{ inputs.role-to-assume }}
+        aws-region: ${{ inputs.aws-region }}
+        role-session-name: ecr-publish-${{ github.run_id }}
+    - name: Log in to ECR
+      id: login
+      uses: aws-actions/amazon-ecr-login@v2.1.7
+      env:
+        AWS_REGION: ${{ inputs.aws-region }}
+        AWS_DEFAULT_REGION: ${{ inputs.aws-region }}
+    - name: Ensure uv is available
+      uses: $/actions/ensure-uv
+    - name: Publish image
+      id: publish
+      shell: bash
+      env:
+        ECR_SOURCE_IMAGE: ${{ inputs.image }}
+        ECR_REPOSITORY: ${{ inputs.repository }}
+        ECR_TAG: ${{ inputs.tag }}
+        ECR_REGISTRY: ${{ steps.login.outputs.registry }}
+      run: uv run --script "$GITHUB_ACTION_PATH/publish_image.py"
