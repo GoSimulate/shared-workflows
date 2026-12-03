@@ -42,8 +42,8 @@ runs:
       env:
         AWS_REGION: ${{ inputs.aws-region }}
         AWS_DEFAULT_REGION: ${{ inputs.aws-region }}
-    - name: Ensure uv is available
-      uses: $/actions/ensure-uv
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v10.3.0
     - name: Publish image
       id: publish
       shell: bash

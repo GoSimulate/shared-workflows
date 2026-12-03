@@ -8,8 +8,8 @@ runs:
       with:
         fetch-depth: 0
 
-    - name: Ensure uv is available
-      uses: $/actions/ensure-uv
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v10.3.0
     - name: Scan Git history for secrets
       shell: bash
       run: uv run --script "$GITHUB_ACTION_PATH/secret_scan.py"

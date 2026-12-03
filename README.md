@@ -5,7 +5,7 @@ Composite GitHub Actions for GoSimulate CI and CD. Call an action with
 
 The calling workflow controls triggers, job permissions, runners, and job
 dependencies. The examples below use Linux runners. Secret scanning requires
-Docker. Python actions call the shared `ensure-uv` action before running their
+Docker. Python actions call `astral-sh/setup-uv` before running their
 scripts. Callers do not need a separate uv installation step.
 
 ## Canonical file guard
@@ -93,19 +93,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - run: echo 'Application changes selected'
-```
-
-## Ensure uv
-
-`actions/ensure-uv` checks whether `uv` is on `PATH`. If it is absent, the
-action installs it with `astral-sh/setup-uv`. An existing installation is left
-unchanged, including its version. It has no inputs or outputs and does not
-require a repository checkout.
-
-```yaml
-steps:
-  - uses: GoSimulate/shared-workflows/actions/ensure-uv@main
-  - run: uv --version
 ```
 
 ## Licence compliance

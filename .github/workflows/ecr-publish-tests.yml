@@ -3,13 +3,11 @@ name: ECR publish tests
 on:
   pull_request:
     paths:
-      - 'actions/ensure-uv/**'
       - 'actions/ecr-publish/**'
       - '.github/workflows/ecr-publish-tests.yml'
   push:
     branches: [main]
     paths:
-      - 'actions/ensure-uv/**'
       - 'actions/ecr-publish/**'
       - '.github/workflows/ecr-publish-tests.yml'
 
@@ -33,7 +31,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: ./actions/ensure-uv
+      - uses: astral-sh/setup-uv@v10.3.0
       - name: Run publish tests
         run: uv run --no-project python -m unittest discover -s actions/ecr-publish/tests -v
       - name: Prepare the local image and ECR login fixture

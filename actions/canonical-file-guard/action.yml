@@ -8,8 +8,8 @@ runs:
       with:
         ref: ${{ github.event.pull_request.base.sha }}
         fetch-depth: 0
-    - name: Ensure uv is available
-      uses: $/actions/ensure-uv
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v10.3.0
     - name: Check canonical file changes
       shell: bash
       env:

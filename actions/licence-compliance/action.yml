@@ -36,8 +36,8 @@ runs:
           printf '%s\n' "$PR_NUMBER" > "$ort_directory/results/pr-number"
         fi
 
-    - name: Ensure uv is available
-      uses: $/actions/ensure-uv
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v10.3.0
 
     - name: Analyse dependencies and evaluate licence policy
       id: ort
