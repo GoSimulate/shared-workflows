@@ -102,8 +102,9 @@ jobs:
 
 ## Licence compliance
 
-`actions/licence-compliance` runs ORT analysis and evaluates the caller's licence
-policy. It writes a job summary and fails when analysis or evaluation fails.
+`actions/licence-compliance` runs ORT analysis, evaluates the caller's licence
+policy, writes a job summary, and updates the PR comment. Analysis or evaluation
+failure still fails the action after it reports the result.
 It requires a checked-out repository and Docker on a Linux runner.
 
 | Input | Default | Meaning |
@@ -111,101 +112,30 @@ It requires a checked-out repository and Docker on a Linux runner.
 | `ort-image` | Pinned ORT 92.0.0 image in [action.yml](actions/licence-compliance/action.yml) | Docker image used for analysis and evaluation. |
 | `rules-file` | `.ort/evaluator.rules.kts` | Policy file relative to the checkout. |
 | `package-curations-file` | Empty | Optional curations file relative to the checkout. Pass it explicitly when used. |
-| `pr-number` | Empty | Optional PR number written to the results for a separate comment workflow. |
 
 The `results-path` output identifies the results directory. It is set before
-analysis, so callers can upload partial results after a failure. The directory
+analysis, so callers can retain partial results after a failure. The directory
 includes the licence check's `outcome` file with `success` or `failure`. Analysis
 receives `NuGetPackageSourceCredentials_gosimulate` from the environment when
 private NuGet packages require it.
 
-Job permissions and steps:
+Grant the job `pull-requests: write`. On same-repository PRs, failures create a
+comment and recovery updates that comment. An initial success stays silent.
+Superseded PR heads, fork PRs, and Dependabot PRs do not update comments.
+Other events still run the licence check without commenting.
 
 ```yaml
 permissions:
   contents: read
+  pull-requests: write
 steps:
   - uses: actions/checkout@v7.0.1
     with:
       persist-credentials: false
   - uses: GoSimulate/shared-workflows/actions/licence-compliance@main
-    id: licence
     with:
       package-curations-file: .ort/package-curations.yml
-      pr-number: ${{ github.event.pull_request.number }}
-  - uses: actions/upload-artifact@v7.0.2
-    if: ${{ !cancelled() && steps.licence.outputs.results-path != '' }}
-    with:
-      name: ort-licence-results
-      path: |
-        ${{ steps.licence.outputs.results-path }}/pr-number
-        ${{ steps.licence.outputs.results-path }}/outcome
-        ${{ steps.licence.outputs.results-path }}/evaluation-result.json
 ```
-
-The comment artifact excludes the full analysis report to keep downloads small.
-The caller can retain `analyzer-result.json` in a separate artifact.
-
-## Licence compliance comment
-
-`actions/licence-compliance-comment` posts licence failures on a PR and updates
-the existing bot comment when a later run passes. A passing run without an
-existing comment stays silent. The action has no outputs and requires
-`pull-requests: write`.
-
-| Input | Default | Meaning |
-| --- | --- | --- |
-| `succeeded` | `'false'` | Whether the licence step passed. Used on `pull_request`. |
-| `results-path` | Empty | Local ORT results directory. Used on `pull_request`. |
-| `artifact-name` | `ort-licence-results` | Results artifact to download. Used on `workflow_run`. |
-
-For a same-job comment, add `pull-requests: write` to the job above and append
-this step. The condition allows failure reporting while excluding PRs whose
-tokens cannot write comments:
-
-```yaml
-- uses: GoSimulate/shared-workflows/actions/licence-compliance-comment@main
-  if: >-
-    ${{ !cancelled() &&
-        (steps.licence.outcome == 'success' || steps.licence.outcome == 'failure') &&
-        github.event_name == 'pull_request' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        github.event.pull_request.user.login != 'dependabot[bot]' }}
-  with:
-    succeeded: ${{ steps.licence.outcome == 'success' }}
-    results-path: ${{ steps.licence.outputs.results-path }}
-```
-
-For fork PRs, the analysis workflow can upload the results as shown above and a
-separate `workflow_run` workflow can publish the comment. Set `workflows` to
-the analysis workflow's name:
-
-```yaml
-name: Licence compliance PR comment
-on:
-  workflow_run:
-    workflows: [Licence compliance]
-    types: [completed]
-permissions:
-  actions: read
-  pull-requests: write
-jobs:
-  comment:
-    if: >-
-      ${{ github.event.workflow_run.event == 'pull_request' &&
-          (github.event.workflow_run.conclusion == 'success' ||
-           github.event.workflow_run.conclusion == 'failure') }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: GoSimulate/shared-workflows/actions/licence-compliance-comment@main
-```
-
-The comment action reads the licence check outcome from the artifact. The
-artifact must name the PR associated with the run, and the run's commit must
-match the PR's current head or merge commit. If GitHub provides no PR
-association, the action checks that the run's source repository and branch
-match a single open PR with the artifact's PR number. The action reads the
-results without checking out or executing the PR's code.
 
 ## Pulumi preview
 

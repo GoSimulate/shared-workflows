@@ -1,5 +1,5 @@
 name: Licence compliance
-description: Analyse dependencies with ORT and evaluate the caller's licence policy.
+description: Analyse dependencies with ORT, evaluate licence policy, and report failures on the pull request.
 
 inputs:
   ort-image:
@@ -10,9 +10,6 @@ inputs:
     default: .ort/evaluator.rules.kts
   package-curations-file:
     description: Optional package curations file relative to the checked-out project.
-    default: ''
-  pr-number:
-    description: Optional pull request number to include with the results for a separate comment workflow.
     default: ''
 
 outputs:
@@ -26,15 +23,10 @@ runs:
     - name: Prepare ORT directories
       id: prepare
       shell: bash
-      env:
-        PR_NUMBER: ${{ inputs.pr-number }}
       run: |
         ort_directory="$(mktemp -d "$RUNNER_TEMP/ort-XXXXXXXX")"
         mkdir "$ort_directory/project" "$ort_directory/results" "$ort_directory/home"
         echo "results-path=$ort_directory/results" >> "$GITHUB_OUTPUT"
-        if [[ -n "$PR_NUMBER" ]]; then
-          printf '%s\n' "$PR_NUMBER" > "$ort_directory/results/pr-number"
-        fi
 
     - name: Set up uv
       uses: astral-sh/setup-uv@v10.3.0
@@ -61,3 +53,17 @@ runs:
         else
           printf 'failure\n' > "$ORT_RESULTS_PATH/outcome"
         fi
+
+    - name: Update PR comment
+      if: >-
+        ${{ !cancelled() &&
+            (steps.ort.outcome == 'success' || steps.ort.outcome == 'failure') &&
+            github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.user.login != 'dependabot[bot]' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ORT_SUCCEEDED: ${{ steps.ort.outcome == 'success' }}
+        ORT_RESULTS_PATH: ${{ steps.prepare.outputs.results-path }}
+      run: uv run --script "$GITHUB_ACTION_PATH/comment_licence_results.py"
