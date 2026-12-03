@@ -55,10 +55,14 @@ class CommentHandler(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(payload).encode())
 
     def mutate(self) -> None:
-        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        payload = {"body": ""} if self.command == "DELETE" else json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.server.mutation_response == 200:
             self.server.mutations.append((self.command, self.path, payload["body"]))
-            self.respond({})
+            if self.command == "DELETE":
+                self.send_response(204)
+                self.end_headers()
+            else:
+                self.respond({})
         else:
             self.send_response(self.server.mutation_response)
             self.send_header("Content-Type", "application/json")
@@ -66,6 +70,8 @@ class CommentHandler(BaseHTTPRequestHandler):
                 self.send_header(name, value)
             self.end_headers()
             self.wfile.write(json.dumps({"message": self.server.error_message}).encode())
+
+    do_DELETE = mutate
 
     do_POST = mutate
     do_PATCH = mutate
@@ -202,12 +208,29 @@ class PulumiPreviewCommentTests(unittest.TestCase):
 
         self.assertEqual(0, result.returncode, result.stderr)
         body = self.summary.read_text(encoding="utf-8")
-        self.assertEqual([("POST", COMMENTS, body)], self.api.mutations)
+        self.assertEqual([], self.api.mutations)
         self.assertEqual(
             f"{MARKER}\n## Pulumi preview · prototype\n\n"
             f"Preview skipped. [Open the workflow run]({RUN_URL}).\n",
             body,
         )
+
+    def test_skipped_preview_deletes_only_matching_bot_comment(self) -> None:
+        self.api.pages = [
+            [comment(1, login="human"), comment(2, body="Quoted:\n" + MARKER)],
+            [comment(3, body="<!-- pulumi-preview:other -->"), comment(4)],
+        ]
+        result = self.report("skipped")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual([("DELETE", f"/repos/{REPOSITORY}/issues/comments/4", "")], self.api.mutations)
+        self.assertIn("Preview skipped", self.summary.read_text())
+
+    def test_stale_skipped_preview_does_not_delete_comment(self) -> None:
+        self.api.head = "new-head"
+        self.api.pages = [[comment(1)], []]
+        result = self.report("skipped")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual([], self.api.mutations)
 
     def test_unreadable_digest_for_successful_command_reports_failure_and_fails_the_step(self) -> None:
         self.digest.write_text('{"steps":[', encoding="utf-8")
@@ -261,6 +284,7 @@ class PulumiPreviewCommentTests(unittest.TestCase):
         self.assertIn("**Preview failed.**", self.summary.read_text(encoding="utf-8"))
 
     def test_rate_limited_comment_fails_the_step_and_preserves_the_summary(self) -> None:
+        self.api.pages = [[comment(1)], []]
         self.api.mutation_response = 403
         for headers, message in (
             ({"X-RateLimit-Remaining": "0"}, "Forbidden"),

@@ -209,9 +209,9 @@ results without checking out or executing the PR's code.
 
 ## Pulumi preview
 
-`actions/pulumi-preview` previews a prepared Pulumi stack and captures its JSON
-digest. The caller installs Pulumi, authenticates to the backend and cloud
-providers, and prepares any stack configuration before calling it.
+`actions/pulumi-preview` previews a prepared Pulumi stack, writes a job summary,
+and updates the PR preview comment. The caller installs Pulumi, authenticates
+to the backend and cloud providers, and prepares stack configuration.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
@@ -219,16 +219,10 @@ providers, and prepares any stack configuration before calling it.
 | `working-directory` | `.` | Directory containing the Pulumi project. |
 | `refresh` | `'true'` | Refresh resource state before previewing. |
 | `suppress-outputs` | `'true'` | Suppress the display of stack outputs. |
+| `skip` | `'false'` | Skip preview and delete its previous PR comment. |
 
-The `digest-path` output identifies a separate file capturing Pulumi stdout for
-each invocation. Successful previews produce JSON; failed previews may leave
-the file empty.
-The action validates the stack name before creating the file. It sets the output
-before invoking Pulumi and preserves both the output and Pulumi's exit status
-on failure. The action prints error diagnostics without printing the full
-state digest.
-
-These steps follow the caller's checkout, SDK setup, and authentication steps:
+Grant the job `pull-requests: write`. Use concurrency keyed by PR and stack,
+with `cancel-in-progress: true`, to cancel superseded previews.
 
 ```yaml
 - uses: pulumi/actions@v7.0.0
@@ -241,39 +235,22 @@ These steps follow the caller's checkout, SDK setup, and authentication steps:
     working-directory: infra
 ```
 
-## Pulumi preview comment
+The action reports failed previews and remains failed. Cancelled runs do not
+publish reports. To remove an earlier comment when a path gate excludes the
+preview, invoke the action with `skip: 'true'` rather than skipping the action.
+This deletes the matching bot comment and writes a skipped job summary.
 
-`actions/pulumi-preview-comment` writes a job summary and updates the PR's
-preview comment. It groups changed resources in an expandable tree, shows
-changed property names, and omits property values. It has no outputs.
-If the report is too long, it asks the user to run the preview manually.
+The `summary-path` output identifies the generated job summary file.
+The `digest-path` output identifies captured Pulumi stdout for each preview.
+Failed previews can leave it empty; skipped previews do not produce a digest.
+Error diagnostics are printed without printing the full state digest.
 
-| Input | Default | Meaning |
-| --- | --- | --- |
-| `stack` | Required | Stack name used in the heading and comment marker. |
-| `outcome` | Required | `success`, `failure`, or `skipped`. |
-| `digest-path` | Empty | Preview JSON file. Required for `success`. |
-
-Use a GitHub Actions concurrency group keyed by PR and stack. Set
-`cancel-in-progress: true` to cancel superseded runs before they update the
-comment.
-
-Grant the job `pull-requests: write`, then append this step to the preview:
-
-```yaml
-- uses: GoSimulate/shared-workflows/actions/pulumi-preview-comment@main
-  if: ${{ !cancelled() }}
-  with:
-    stack: production
-    outcome: ${{ steps.preview.outcome }}
-    digest-path: ${{ steps.preview.outputs.digest-path }}
-```
-
-Failure and skipped reports do not require a digest. Outside a PR event, the
-action writes only the job summary. If the PR head has changed or GitHub denies
-comment permission, the summary remains available. If GitHub rate-limits the
-request, the step fails and the summary remains available. Comments use
-`github.token`, independently of credentials passed to the preview step.
+Reports group changed resources in an expandable tree and show property names
+without values. Oversized reports ask the user to run preview manually.
+Outside PR events, only the job summary is written. If the PR head has changed
+or GitHub denies comment permission, the summary remains available. Rate-limit
+errors fail the action after writing the summary. Comments use `github.token`,
+independently of provider credentials passed to the preview step.
 
 ## ECR publish
 
