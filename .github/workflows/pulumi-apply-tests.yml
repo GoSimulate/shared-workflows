@@ -1,0 +1,66 @@
+name: Pulumi apply tests
+
+on:
+  pull_request:
+    paths:
+      - 'actions/pulumi-apply/**'
+      - '.github/workflows/pulumi-apply-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'actions/pulumi-apply/**'
+      - '.github/workflows/pulumi-apply-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    env:
+      PULUMI_CONFIG_PASSPHRASE: ''
+      PULUMI_SKIP_UPDATE_CHECK: 'true'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.0
+      - name: Run apply tests
+        run: uv run --no-project python -m unittest discover -s actions/pulumi-apply/tests -v
+      - uses: pulumi/actions@v7.0.0
+        with:
+          pulumi-version: '3.273.0'
+      - name: Prepare local stack
+        run: |
+          export PULUMI_HOME="$RUNNER_TEMP/pulumi-apply-home"
+          echo "PULUMI_HOME=$PULUMI_HOME" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/pulumi-apply-backend" "$RUNNER_TEMP/pulumi-apply-project"
+          cd "$RUNNER_TEMP/pulumi-apply-project"
+          printf 'name: apply-test\nruntime: yaml\n' > Pulumi.yaml
+          pulumi login "file://$RUNNER_TEMP/pulumi-apply-backend" --non-interactive
+          pulumi stack init smoke --non-interactive
+      - name: Apply local stack
+        id: first
+        uses: ./actions/pulumi-apply
+        with:
+          stack: smoke
+          working-directory: ${{ runner.temp }}/pulumi-apply-project
+      - name: Refresh and check unchanged stack
+        id: second
+        uses: ./actions/pulumi-apply
+        with:
+          stack: smoke
+          working-directory: ${{ runner.temp }}/pulumi-apply-project
+          refreshMode: stack
+      - name: Verify outcomes
+        env:
+          FIRST_CHANGES: ${{ steps.first.outputs.changes }}
+          FIRST_APPLIED: ${{ steps.first.outputs.applied }}
+          SECOND_CHANGES: ${{ steps.second.outputs.changes }}
+          SECOND_APPLIED: ${{ steps.second.outputs.applied }}
+          DIGEST: ${{ steps.first.outputs.digest-path }}
+        run: |
+          [[ "$FIRST_CHANGES" == true && "$FIRST_APPLIED" == true ]]
+          [[ "$SECOND_CHANGES" == false && "$SECOND_APPLIED" == false ]]
+          jq -e 'any(.steps[]; .op == "create")' "$DIGEST"
