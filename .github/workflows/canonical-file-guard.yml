@@ -2,7 +2,7 @@ name: Canonical files
 
 on:
   # Run after reverts too, so an earlier guard comment can be removed.
-  pull_request_target:
+  pull_request:
 
 permissions:
   contents: read
