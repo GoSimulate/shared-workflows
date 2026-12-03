@@ -307,3 +307,38 @@ When `role-to-assume` is supplied, the caller grants the job `id-token: write`.
 When it is empty, the action skips credential configuration. In both cases,
 the credentials need permission to log in to ECR and push to the repository.
 The runner needs Docker and Bash.
+
+## Pulumi apply
+
+`actions/pulumi-apply` optionally refreshes a prepared stack, previews it, and applies only when the preview contains resource changes. Preview and apply suppress stack outputs. Apply skips its duplicate preview. Both commands disable implicit refresh.
+
+The caller provides checkout, the Pulumi CLI, language tooling, backend access, and provider credentials. Deployment concurrency, approvals, and recovery remain in the calling workflow.
+
+```yaml
+- uses: GoSimulate/shared-workflows/actions/pulumi-apply@main
+  id: apply
+  with:
+    stack: production
+    working-directory: infra
+    refreshMode: stack
+```
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `stack` | Required | Pulumi stack name. |
+| `working-directory` | `.` | Directory containing the Pulumi project. |
+| `refreshMode` | `none` | `none` skips refresh; `stack` refreshes the whole stack; `targetted` refreshes only `targets`. |
+| `targets` | Empty | Newline-separated resource URNs. Required for `targetted`; rejected for other modes. |
+
+For targeted refresh, pass each URN on its own line:
+
+```yaml
+    refreshMode: targetted
+    targets: |
+      urn:pulumi:production::project::aws:ecs/service:Service::service
+      urn:pulumi:production::project::aws:appautoscaling/target:Target::capacity
+```
+
+The `changes` output records whether preview found changes. The `applied` output is `true` only after a successful update, and `false` when the update is skipped or fails. `digest-path` points to captured preview stdout, which can be empty on failure and can contain resource inputs. Treat it as deployment data rather than publishing it indiscriminately.
+
+Refresh or preview failure prevents apply. Malformed preview JSON also fails the action. This action does not save or enforce an update plan; apply evaluates the program again. Target selection limits refresh only, not preview or apply.

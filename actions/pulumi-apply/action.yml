@@ -1,0 +1,39 @@
+name: Pulumi apply
+description: Refresh optionally, preview a prepared stack, and apply when changes exist.
+inputs:
+  stack:
+    description: Pulumi stack name.
+    required: true
+  working-directory:
+    description: Directory containing the Pulumi project.
+    default: '.'
+  refreshMode:
+    description: 'Refresh scope: none, stack, or targetted.'
+    default: none
+  targets:
+    description: Newline-separated resource URNs. Required only for targetted refresh.
+    default: ''
+outputs:
+  changes:
+    description: Whether the preview detected resource changes.
+    value: ${{ steps.apply.outputs.changes }}
+  applied:
+    description: Whether the update completed successfully.
+    value: ${{ steps.apply.outputs.applied }}
+  digest-path:
+    description: Path to the captured preview JSON.
+    value: ${{ steps.apply.outputs.digest-path }}
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v10.3.0
+    - name: Refresh, preview and apply infrastructure
+      id: apply
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PULUMI_APPLY_STACK: ${{ inputs.stack }}
+        PULUMI_APPLY_REFRESH_MODE: ${{ inputs.refreshMode }}
+        PULUMI_APPLY_TARGETS: ${{ inputs.targets }}
+        PULUMI_ENABLE_STREAMING_JSON_PREVIEW: 'false'
+      run: uv run --script "$GITHUB_ACTION_PATH/pulumi_apply.py"
