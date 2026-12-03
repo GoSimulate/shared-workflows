@@ -1,5 +1,5 @@
 name: Pulumi preview
-description: Preview a prepared Pulumi stack and capture the JSON digest.
+description: Preview a prepared Pulumi stack, write a summary, and update its PR comment.
 
 inputs:
   stack:
@@ -11,6 +11,9 @@ inputs:
   refresh:
     description: Refresh resource state before previewing.
     default: 'true'
+  skip:
+    description: Skip preview and report that it was skipped.
+    default: 'false'
   suppress-outputs:
     description: Suppress the display of stack outputs.
     default: 'true'
@@ -27,6 +30,7 @@ runs:
       uses: astral-sh/setup-uv@v10.3.0
     - name: Preview infrastructure
       id: preview
+      if: ${{ !cancelled() && inputs.skip != 'true' }}
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -35,3 +39,12 @@ runs:
         PULUMI_PREVIEW_SUPPRESS_OUTPUTS: ${{ inputs.suppress-outputs }}
         PULUMI_ENABLE_STREAMING_JSON_PREVIEW: 'false'
       run: uv run --script "$GITHUB_ACTION_PATH/pulumi_preview.py"
+    - name: Report preview
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        PULUMI_PREVIEW_STACK: ${{ inputs.stack }}
+        PULUMI_PREVIEW_OUTCOME: ${{ steps.preview.outcome }}
+        PULUMI_PREVIEW_DIGEST_PATH: ${{ steps.preview.outputs.digest-path }}
+      run: uv run --script "$GITHUB_ACTION_PATH/pulumi_preview_comment.py"

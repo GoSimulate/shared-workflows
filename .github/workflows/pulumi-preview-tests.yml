@@ -4,13 +4,11 @@ on:
   pull_request:
     paths:
       - 'actions/pulumi-preview/**'
-      - 'actions/pulumi-preview-comment/**'
       - '.github/workflows/pulumi-preview-tests.yml'
   push:
     branches: [main]
     paths:
       - 'actions/pulumi-preview/**'
-      - 'actions/pulumi-preview-comment/**'
       - '.github/workflows/pulumi-preview-tests.yml'
 
 permissions:
@@ -30,8 +28,6 @@ jobs:
       - uses: astral-sh/setup-uv@v10.3.0
       - name: Run preview tests
         run: uv run --no-project python -m unittest discover -s actions/pulumi-preview/tests -v
-      - name: Run preview comment tests
-        run: uv run --no-project python -m unittest discover -s actions/pulumi-preview-comment/tests -v
       - uses: pulumi/actions@v7.0.0
         with:
           pulumi-version: '3.273.0'
@@ -69,10 +65,9 @@ jobs:
         run: |
           jq -e 'any(.steps[]; .op == "create" and (.urn | contains("pulumi:pulumi:Stack")))' "$DIGEST"
           [[ "$MISSING_OUTCOME" == failure && -f "$FAILED_DIGEST" && "$DIGEST" != "$FAILED_DIGEST" ]]
-      - name: Report the local stack preview in the job summary
-        if: github.event_name == 'push'
-        uses: ./actions/pulumi-preview-comment
+      - name: Report a skipped preview
+        uses: ./actions/pulumi-preview
         with:
-          stack: smoke
-          outcome: ${{ steps.preview.outcome }}
-          digest-path: ${{ steps.preview.outputs.digest-path }}
+          stack: skipped
+          working-directory: ${{ runner.temp }}/pulumi-preview-project
+          skip: 'true'
