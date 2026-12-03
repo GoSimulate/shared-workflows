@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: write
 
 jobs:
   test:
@@ -61,13 +62,46 @@ jobs:
         env:
           DIGEST: ${{ steps.preview.outputs.digest-path }}
           FAILED_DIGEST: ${{ steps.missing.outputs.digest-path }}
+          SUCCESS_SUMMARY: ${{ steps.preview.outputs.summary-path }}
+          FAILURE_SUMMARY: ${{ steps.missing.outputs.summary-path }}
           MISSING_OUTCOME: ${{ steps.missing.outcome }}
         run: |
+          grep -F "Pulumi preview · smoke" "$SUCCESS_SUMMARY"
+          grep -F "**Preview failed.**" "$FAILURE_SUMMARY"
           jq -e 'any(.steps[]; .op == "create" and (.urn | contains("pulumi:pulumi:Stack")))' "$DIGEST"
           [[ "$MISSING_OUTCOME" == failure && -f "$FAILED_DIGEST" && "$DIGEST" != "$FAILED_DIGEST" ]]
+      - name: Verify posted reports
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --jq '.[] | select(.user.login == "github-actions[bot]") | .body' > "$RUNNER_TEMP/preview-comments"
+          grep -F '<!-- pulumi-preview:smoke -->' "$RUNNER_TEMP/preview-comments"
+          grep -F '<!-- pulumi-preview:missing -->' "$RUNNER_TEMP/preview-comments"
+          grep -F '**Preview failed.**' "$RUNNER_TEMP/preview-comments"
       - name: Report a skipped preview
+        id: skipped
         uses: ./actions/pulumi-preview
         with:
-          stack: skipped
+          stack: smoke
           working-directory: ${{ runner.temp }}/pulumi-preview-project
+          skip: 'true'
+      - name: Verify skipped summary and comment removal
+        env:
+          SUMMARY: ${{ steps.skipped.outputs.summary-path }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          grep -F 'Preview skipped.' "$SUMMARY"
+          if [[ -n "$PR_NUMBER" ]]; then
+            gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --jq '.[] | select(.user.login == "github-actions[bot]") | .body' > "$RUNNER_TEMP/preview-comments"
+            ! grep -F '<!-- pulumi-preview:smoke -->' "$RUNNER_TEMP/preview-comments"
+            grep -F '<!-- pulumi-preview:missing -->' "$RUNNER_TEMP/preview-comments"
+          fi
+      - name: Remove the failure test comment
+        if: ${{ !cancelled() }}
+        uses: ./actions/pulumi-preview
+        with:
+          stack: missing
           skip: 'true'

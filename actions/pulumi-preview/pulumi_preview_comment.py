@@ -281,7 +281,7 @@ def api_request(
         "X-GitHub-Api-Version": "2022-11-28",
     })
     with urlopen(request, timeout=30) as response:
-        content = json.load(response)
+        content = None if response.status == 204 else json.load(response)
         next_url = next((
             part.split(";", 1)[0].strip(" <>")
             for part in response.headers.get("Link", "").split(",")
@@ -290,7 +290,9 @@ def api_request(
     return content, next_url
 
 
-def publish_comment(body: str, pull_request: PullRequest, repository_url: str, token: str) -> None:
+def publish_comment(
+    body: str, pull_request: PullRequest, repository_url: str, token: str, *, remove: bool = False,
+) -> None:
     pr_number = pull_request["number"]
     current, _ = api_request(f"{repository_url}/pulls/{pr_number}", token)
     if cast(PullRequest, current)["head"]["sha"] != pull_request["head"]["sha"]:
@@ -305,9 +307,13 @@ def publish_comment(body: str, pull_request: PullRequest, repository_url: str, t
         for comment in cast(list[Comment], comments):
             user = comment["user"]
             if user and user["login"] == "github-actions[bot]" and (comment["body"] or "").split("\n", 1)[0] == marker:
-                api_request(f"{repository_url}/issues/comments/{comment['id']}", token, "PATCH", body)
+                api_request(
+                    f"{repository_url}/issues/comments/{comment['id']}", token,
+                    "DELETE" if remove else "PATCH", None if remove else body,
+                )
                 return
-    api_request(url, token, "POST", body)
+    if not remove:
+        api_request(url, token, "POST", body)
 
 
 def main() -> int:
@@ -337,7 +343,10 @@ def main() -> int:
 
     repository_url = f"{os.environ['GITHUB_API_URL'].rstrip('/')}/repos/{repository}"
     try:
-        publish_comment(body, event["pull_request"], repository_url, os.environ["GITHUB_TOKEN"])
+        publish_comment(
+            body, event["pull_request"], repository_url, os.environ["GITHUB_TOKEN"],
+            remove=outcome == "skipped",
+        )
     except HTTPError as error:
         if error.code != 403:
             raise

@@ -19,6 +19,9 @@ inputs:
     default: 'true'
 
 outputs:
+  summary-path:
+    description: Path to the generated job summary.
+    value: ${{ steps.report.outputs.summary-path }}
   digest-path:
     description: Path to the JSON digest captured from Pulumi.
     value: ${{ steps.preview.outputs.digest-path }}
@@ -40,6 +43,7 @@ runs:
         PULUMI_ENABLE_STREAMING_JSON_PREVIEW: 'false'
       run: uv run --script "$GITHUB_ACTION_PATH/pulumi_preview.py"
     - name: Report preview
+      id: report
       if: ${{ !cancelled() }}
       shell: bash
       env:
@@ -47,4 +51,6 @@ runs:
         PULUMI_PREVIEW_STACK: ${{ inputs.stack }}
         PULUMI_PREVIEW_OUTCOME: ${{ steps.preview.outcome }}
         PULUMI_PREVIEW_DIGEST_PATH: ${{ steps.preview.outputs.digest-path }}
-      run: uv run --script "$GITHUB_ACTION_PATH/pulumi_preview_comment.py"
+      run: |
+        echo "summary-path=$GITHUB_STEP_SUMMARY" >> "$GITHUB_OUTPUT"
+        uv run --script "$GITHUB_ACTION_PATH/pulumi_preview_comment.py"

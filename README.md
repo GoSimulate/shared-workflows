@@ -219,7 +219,7 @@ to the backend and cloud providers, and prepares stack configuration.
 | `working-directory` | `.` | Directory containing the Pulumi project. |
 | `refresh` | `'true'` | Refresh resource state before previewing. |
 | `suppress-outputs` | `'true'` | Suppress the display of stack outputs. |
-| `skip` | `'false'` | Skip the CLI preview and report that it was skipped. |
+| `skip` | `'false'` | Skip preview and delete its previous PR comment. |
 
 Grant the job `pull-requests: write`. Use concurrency keyed by PR and stack,
 with `cancel-in-progress: true`, to cancel superseded previews.
@@ -236,9 +236,11 @@ with `cancel-in-progress: true`, to cancel superseded previews.
 ```
 
 The action reports failed previews and remains failed. Cancelled runs do not
-publish reports. To replace an earlier comment when a path gate excludes the
+publish reports. To remove an earlier comment when a path gate excludes the
 preview, invoke the action with `skip: 'true'` rather than skipping the action.
+This deletes the matching bot comment and writes a skipped job summary.
 
+The `summary-path` output identifies the generated job summary file.
 The `digest-path` output identifies captured Pulumi stdout for each preview.
 Failed previews can leave it empty; skipped previews do not produce a digest.
 Error diagnostics are printed without printing the full state digest.
