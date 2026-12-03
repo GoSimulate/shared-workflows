@@ -4,17 +4,16 @@ on:
   pull_request:
     paths:
       - 'actions/licence-compliance/**'
-      - 'actions/licence-compliance-comment/**'
       - '.github/workflows/licence-compliance-tests.yml'
   push:
     branches: [main]
     paths:
       - 'actions/licence-compliance/**'
-      - 'actions/licence-compliance-comment/**'
       - '.github/workflows/licence-compliance-tests.yml'
 
 permissions:
   contents: read
+  pull-requests: write
 
 jobs:
   test:
@@ -30,20 +29,17 @@ jobs:
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
           uv run --no-project python -m unittest discover -s actions/licence-compliance/tests -v
-          uv run --no-project python -m unittest discover -s actions/licence-compliance-comment/tests -v
       - name: Analyse and evaluate the checkout
         id: passing
         uses: ./actions/licence-compliance
         with:
           rules-file: actions/licence-compliance/tests/evaluator.rules.kts
-          pr-number: '12'
-      - name: Verify ORT results and pull request metadata
+      - name: Verify ORT results
         env:
           RESULTS_PATH: ${{ steps.passing.outputs.results-path }}
         run: |
           test -s "$RESULTS_PATH/analyzer-result.json"
           test -s "$RESULTS_PATH/evaluation-result.json"
-          test "$(cat "$RESULTS_PATH/pr-number")" = '12'
           test "$(cat "$RESULTS_PATH/outcome")" = 'success'
       - name: Evaluate using a missing rules file
         id: failing
@@ -60,3 +56,23 @@ jobs:
           test "$(cat "$RESULTS_PATH/outcome")" = "$OUTCOME"
           test -s "$RESULTS_PATH/analyzer-result.json"
           test ! -e "$RESULTS_PATH/evaluation-result.json"
+      - name: Verify the failure comment
+        if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- ort-licence-compliance -->")))' > "$RUNNER_TEMP/licence-comment.json"
+          jq -e '.body | contains("## Licence compliance failed")' "$RUNNER_TEMP/licence-comment.json"
+          jq -r '.id' "$RUNNER_TEMP/licence-comment.json" > "$RUNNER_TEMP/licence-comment-id"
+      - name: Recover with valid rules
+        uses: ./actions/licence-compliance
+        with:
+          rules-file: actions/licence-compliance/tests/evaluator.rules.kts
+      - name: Verify recovery updated the same comment
+        if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          comment_id="$(cat "$RUNNER_TEMP/licence-comment-id")"
+          gh api "repos/$GITHUB_REPOSITORY/issues/comments/$comment_id" --jq '.body' | grep -F '## Licence compliance passed'
