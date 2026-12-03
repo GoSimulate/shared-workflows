@@ -48,8 +48,9 @@ steps:
 
 ## Change detection
 
-`actions/change-detection` checks out the repository and detects changes in
-named groups of Git paths. Pull requests compare the merge base with the PR
+`actions/change-detection` detects changes in named groups of Git paths in
+the caller's checkout. Check out the repository with `fetch-depth: 0` before
+calling the action so Git can find the PR merge base. Pull requests compare the merge base with the PR
 head. Pushes compare the before and after commits. Manual runs select every
 group. Other event types fail.
 
@@ -77,6 +78,10 @@ jobs:
     outputs:
       changes: ${{ steps.changes.outputs.changes }}
     steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: GoSimulate/shared-workflows/actions/change-detection@main
         id: changes
         with:
