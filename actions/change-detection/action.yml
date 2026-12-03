@@ -14,10 +14,6 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: actions/checkout@v7.0.1
-      with:
-        fetch-depth: 0
-        persist-credentials: false
     - name: Set up uv
       uses: astral-sh/setup-uv@v10.3.0
     - name: Detect changed groups
