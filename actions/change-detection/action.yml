@@ -18,8 +18,8 @@ runs:
       with:
         fetch-depth: 0
         persist-credentials: false
-    - name: Ensure uv is available
-      uses: $/actions/ensure-uv
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v10.3.0
     - name: Detect changed groups
       id: detect
       shell: bash

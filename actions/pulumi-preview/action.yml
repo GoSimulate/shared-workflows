@@ -23,8 +23,8 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Ensure uv is available
-      uses: $/actions/ensure-uv
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v10.3.0
     - name: Preview infrastructure
       id: preview
       shell: bash
