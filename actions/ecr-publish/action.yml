@@ -44,6 +44,8 @@ runs:
         AWS_DEFAULT_REGION: ${{ inputs.aws-region }}
     - name: Set up uv
       uses: astral-sh/setup-uv@v10.3.0
+      with:
+        enable-cache: true
     - name: Publish image
       id: publish
       shell: bash

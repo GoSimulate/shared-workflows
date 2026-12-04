@@ -31,6 +31,8 @@ runs:
   steps:
     - name: Set up uv
       uses: astral-sh/setup-uv@v10.3.0
+      with:
+        enable-cache: true
     - name: Preview infrastructure
       id: preview
       if: ${{ !cancelled() && inputs.skip != 'true' }}

@@ -21,5 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
       - name: Run canonical file guard tests
         run: uv run --no-project python -m unittest discover -s actions/canonical-file-guard/tests -v

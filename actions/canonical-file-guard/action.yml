@@ -10,6 +10,8 @@ runs:
         fetch-depth: 0
     - name: Set up uv
       uses: astral-sh/setup-uv@v10.3.0
+      with:
+        enable-cache: true
     - name: Check canonical file changes
       shell: bash
       env:

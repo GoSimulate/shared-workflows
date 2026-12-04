@@ -27,6 +27,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
       - name: Run preview tests
         run: uv run --no-project python -m unittest discover -s actions/pulumi-preview/tests -v
       - uses: pulumi/actions@v7.0.0
