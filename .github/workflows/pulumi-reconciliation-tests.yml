@@ -98,6 +98,18 @@ jobs:
         with:
           stack: smoke
           working-directory: ${{ runner.temp }}/pulumi-reconciliation-project
+          config: |
+            reconciliation-test:image: targeted-rollback-image
           refreshMode: targetted
           targets: |
             urn:pulumi:smoke::reconciliation-test::pulumi:pulumi:Stack::reconciliation-test-smoke
+      - name: Verify targeted reconciliation records configuration
+        working-directory: ${{ runner.temp }}/pulumi-reconciliation-project
+        run: |
+          pulumi stack history --json > "$RUNNER_TEMP/targeted-history.json"
+          jq -e '.[0].kind == "refresh" and .[0].result == "succeeded"' "$RUNNER_TEMP/targeted-history.json"
+          pulumi config refresh --config-file "$RUNNER_TEMP/targeted.yaml" --force --non-interactive
+          pulumi config --config-file "$RUNNER_TEMP/targeted.yaml" --json > "$RUNNER_TEMP/targeted-config.json"
+          jq -e '."reconciliation-test:image".value == "targeted-rollback-image" and
+            ."reconciliation-test:unrelated".value == "proposed" and
+            ."reconciliation-test:token".secret == true' "$RUNNER_TEMP/targeted-config.json"
