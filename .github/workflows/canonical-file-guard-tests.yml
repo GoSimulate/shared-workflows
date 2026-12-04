@@ -3,12 +3,12 @@ name: Canonical file guard tests
 on:
   pull_request:
     paths:
-      - 'actions/canonical-file-guard/tests/**'
+      - 'actions/canonical-file-guard/**'
       - '.github/workflows/canonical-file-guard-tests.yml'
   push:
     branches: [main]
     paths:
-      - 'actions/canonical-file-guard/tests/**'
+      - 'actions/canonical-file-guard/**'
       - '.github/workflows/canonical-file-guard-tests.yml'
 
 permissions:
