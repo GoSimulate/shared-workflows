@@ -27,3 +27,68 @@ jobs:
           enable-cache: true
       - name: Verify image decisions with local Git history and a stub ECR CLI
         run: uv run --no-project python -m unittest discover -s actions/determine-if-image-needs-updating/tests -v
+      - name: Prepare a separate checkout and stub ECR
+        id: fixture
+        run: |
+          mkdir -p "$RUNNER_TEMP/image-update-checkout/src" "$RUNNER_TEMP/image-update-bin"
+          cd "$RUNNER_TEMP/image-update-checkout"
+          git init
+          git config user.name 'Workflow test'
+          git config user.email 'workflow-test@example.com'
+          echo production > src/app.txt
+          git add .
+          git commit -m 'Initial source'
+          echo "IMAGE_TEST_DEPLOYED_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo documentation > README.md
+          git add .
+          git commit -m 'Update documentation'
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          cat > "$RUNNER_TEMP/image-update-bin/aws" <<'PYTHON'
+          #!/usr/bin/env python3
+          import json
+          import os
+          import sys
+          arguments = sys.argv[1:]
+          assert arguments[:2] == ['ecr', 'describe-images']
+          assert '--repository-name=smoke-image' in arguments
+          assert '--region=eu-west-1' in arguments
+          image_id = arguments[arguments.index('--image-ids') + 1]
+          if image_id.startswith('imageTag='):
+              print('An error occurred (ImageNotFoundException) when calling DescribeImages', file=sys.stderr)
+              sys.exit(254)
+          digest = 'sha256:' + 'a' * 64
+          assert image_id == 'imageDigest=' + digest
+          print(json.dumps({'imageDetails': [{'imageDigest': digest, 'imageTags': [os.environ['IMAGE_TEST_DEPLOYED_COMMIT']]}]}))
+          PYTHON
+          chmod +x "$RUNNER_TEMP/image-update-bin/aws"
+          echo "$RUNNER_TEMP/image-update-bin" >> "$GITHUB_PATH"
+      - name: Reuse an image through the composite action
+        id: reuse
+        uses: ./actions/determine-if-image-needs-updating
+        with:
+          repository: smoke-image
+          deployed-digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          aws-region: eu-west-1
+          commit: ${{ steps.fixture.outputs.commit }}
+          working-directory: ${{ runner.temp }}/image-update-checkout
+          source-paths: src/
+      - name: Request a build through the composite action
+        id: build
+        uses: ./actions/determine-if-image-needs-updating
+        with:
+          repository: smoke-image
+          deployed-digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          aws-region: eu-west-1
+          commit: ${{ steps.fixture.outputs.commit }}
+          working-directory: ${{ runner.temp }}/image-update-checkout
+          source-paths: README.md
+      - name: Verify public action outputs
+        env:
+          REUSED_DIGEST: ${{ steps.reuse.outputs.digest }}
+          REUSE_BUILD_REQUIRED: ${{ steps.reuse.outputs.build-required }}
+          NEW_DIGEST: ${{ steps.build.outputs.digest }}
+          NEW_BUILD_REQUIRED: ${{ steps.build.outputs.build-required }}
+        run: |
+          [[ "$REUSED_DIGEST" == sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ]]
+          [[ "$REUSE_BUILD_REQUIRED" == false ]]
+          [[ -z "$NEW_DIGEST" && "$NEW_BUILD_REQUIRED" == true ]]

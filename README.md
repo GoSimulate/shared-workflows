@@ -431,6 +431,7 @@ The caller provides the AWS CLI, authenticated ECR read access, and a checkout w
     deployed-digest: ${{ steps.production.outputs.digest }}
     aws-region: eu-west-1
     source-paths: |
+      Dockerfile
       src/Application/
       src/Contracts/
       :(glob)src/Directory.Build.*
