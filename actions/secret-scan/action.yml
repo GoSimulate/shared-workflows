@@ -8,8 +8,6 @@ runs:
       with:
         fetch-depth: 0
 
-    - name: Set up uv
-      uses: astral-sh/setup-uv@v10.3.0
     - name: Scan Git history for secrets
       shell: bash
-      run: uv run --script "$GITHUB_ACTION_PATH/secret_scan.py"
+      run: docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/repo:ro" --workdir /repo ghcr.io/gitleaks/gitleaks:v8.30.1 git --redact .
