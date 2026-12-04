@@ -390,3 +390,67 @@ Quote numeric and boolean values. A string value is stored as plaintext. To encr
 The action validates all inputs before invoking Pulumi. Configuration failures prevent refresh; refresh failures fail the action. Configuration changes are not transactional: a later failure can leave earlier local configuration changes in place. Pulumi diagnostics are suppressed because they can contain configuration values. A failed refresh can record operation history or partial state and can require recovery.
 
 The caller provides the Pulumi CLI, language tooling, backend and provider credentials, and deployment concurrency. Target selection limits resource refresh only; all supplied configuration values are recorded.
+
+## Determine if an image needs updating
+
+`actions/determine-if-image-needs-updating` decides whether to reuse an ECR image or build one for the checkout. It compares the image's tracked source inputs with the deployed image's source commit.
+
+### Why deployment needs this comparison
+
+The latest push does not necessarily describe the changes since the last successful deployment:
+
+1. Production runs the image built from commit **A**.
+2. Commit **B** changes application code, but its deployment fails. Production still runs A.
+3. Commit **C** changes only infrastructure. C's checkout includes B's code.
+
+Comparing B with C finds no application changes. If the workflow then reuses production's image, it deploys infrastructure changes while leaving B's application changes out. This action compares A with C, detects B's changes, and requests a build. The checkout contains the code; the decision to build an image is what matters.
+
+Ordinary change detection still decides whether a workflow job runs. This action decides whether that job needs a new image, relative to what is deployed. It also avoids rebuilding the application for infrastructure-only changes when the deployed image already contains the required source.
+
+### Image decisions
+
+The action checks all full commit-SHA tags attached to the deployed image. If the checkout is an ancestor of a newer deployed commit, the action fails before considering a rerun image. Otherwise, it reuses the deployed digest when an ancestor source commit has no changes in the supplied pathspecs.
+
+If the deployed image cannot be reused, the action looks for an image tagged with the exact checkout commit. This allows a rerun to reuse an image published before an earlier deployment failed. If that image does not exist, the action returns an empty digest and `build-required=true`.
+
+Without a deployed digest, the action checks the exact commit tag or requests a first build. A deployed image with no commit tags, or only tags from unrelated Git history, cannot prove the source is unchanged. The action then checks the exact commit tag or requests a build. A missing Git commit, shallow checkout, malformed ECR response, or AWS error fails the action. Only ECR's `ImageNotFoundException` for the exact commit lookup means no candidate exists. A missing supplied deployed image is an error.
+
+### Usage
+
+The caller provides the AWS CLI, authenticated ECR read access, and a checkout with full history. Images must be tagged with the full Git commit SHA used to build them. The caller also provides an accurate deployed digest, including after a rollback. The action does not discover the deployed image, build or publish images, or deploy resources.
+
+```yaml
+- uses: actions/checkout@v7.0.1
+  with:
+    fetch-depth: 0
+    persist-credentials: false
+- uses: GoSimulate/shared-workflows/actions/determine-if-image-needs-updating@main
+  id: image
+  with:
+    repository: application
+    deployed-digest: ${{ steps.production.outputs.digest }}
+    aws-region: eu-west-1
+    source-paths: |
+      src/Application/
+      src/Contracts/
+      :(glob)src/Directory.Build.*
+      global.json
+      NuGet.Config
+      .dockerignore
+- name: Build image
+  if: steps.image.outputs.build-required == 'true'
+  run: docker build --tag application:${{ github.sha }} .
+```
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `repository` | Required | ECR repository name in the authenticated account. |
+| `deployed-digest` | Empty | Deployed `sha256:` digest. Empty before the first deployment. |
+| `source-paths` | Required | Newline-separated Git pathspecs for all tracked image build inputs. |
+| `commit` | `${{ github.sha }}` | Full Git commit SHA to deploy. |
+| `working-directory` | `.` | Checkout directory with full Git history. |
+| `aws-region` | Required | AWS region containing the ECR repository. |
+
+`digest` contains the reusable immutable digest, or is empty when `build-required` is `true`. `build-required` is always the string `true` or `false` on success. Failed actions do not report a build decision.
+
+Include the Dockerfile, shared projects, build configuration, dependency manifests, and other tracked inputs in `source-paths`. Reuse assumes that the supplied paths cover the build inputs and that a commit tag identifies the image's source correctly. This comparison cannot detect changes in external inputs such as a mutable base-image tag. Preserve deployment concurrency in the caller so another deployment cannot change the baseline while the decision is being used.

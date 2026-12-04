@@ -1,0 +1,29 @@
+name: Determine image update tests
+
+on:
+  pull_request:
+    paths:
+      - 'actions/determine-if-image-needs-updating/**'
+      - '.github/workflows/determine-image-update-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'actions/determine-if-image-needs-updating/**'
+      - '.github/workflows/determine-image-update-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
+      - name: Verify image decisions with local Git history and a stub ECR CLI
+        run: uv run --no-project python -m unittest discover -s actions/determine-if-image-needs-updating/tests -v
