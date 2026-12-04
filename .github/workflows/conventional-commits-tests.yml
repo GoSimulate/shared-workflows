@@ -1,0 +1,29 @@
+name: Conventional commits tests
+
+on:
+  pull_request:
+    paths:
+      - 'actions/conventional-commits/**'
+      - '.github/workflows/conventional-commits-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'actions/conventional-commits/**'
+      - '.github/workflows/conventional-commits-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.0
+      - name: Run conventional commit tests
+        run: uv run --no-project python -m unittest discover -s actions/conventional-commits/tests -v

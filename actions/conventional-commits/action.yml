@@ -1,0 +1,12 @@
+name: Conventional commits
+description: Validate the pull request title and every incoming commit message.
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v10.3.0
+    - name: Check title and commits
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: uv run --script "$GITHUB_ACTION_PATH/conventional_commits.py"
