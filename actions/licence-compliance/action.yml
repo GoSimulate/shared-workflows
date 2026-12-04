@@ -56,7 +56,8 @@ runs:
           printf 'failure\n' > "$ORT_RESULTS_PATH/outcome"
         fi
 
-    - name: Update PR comment
+    - name: Prepare PR comment
+      id: report
       if: >-
         ${{ !cancelled() &&
             (steps.ort.outcome == 'success' || steps.ort.outcome == 'failure') &&
@@ -69,3 +70,12 @@ runs:
         ORT_SUCCEEDED: ${{ steps.ort.outcome == 'success' }}
         ORT_RESULTS_PATH: ${{ steps.prepare.outputs.results-path }}
       run: uv run --script "$GITHUB_ACTION_PATH/comment_licence_results.py"
+
+    - name: Maintain PR comment
+      if: ${{ !cancelled() && steps.report.outputs.operation != '' }}
+      uses: GoSimulate/shared-workflows/actions/bot-comment@65405f059ce7edf06225c627be770a5d7e676c35
+      with:
+        key: ort-licence-compliance
+        operation: ${{ steps.report.outputs.operation }}
+        content-path: ${{ steps.report.outputs.content-path }}
+        create-if-missing: ${{ steps.report.outputs.create-if-missing }}

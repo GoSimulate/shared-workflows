@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - 'actions/conventional-commits/**'
+      - 'actions/bot-comment/**'
       - '.github/workflows/conventional-commits-tests.yml'
   push:
     branches: [main]
     paths:
       - 'actions/conventional-commits/**'
+      - 'actions/bot-comment/**'
       - '.github/workflows/conventional-commits-tests.yml'
 
 permissions:

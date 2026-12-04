@@ -56,3 +56,28 @@ runs:
       run: |
         echo "summary-path=$GITHUB_STEP_SUMMARY" >> "$GITHUB_OUTPUT"
         uv run --script "$GITHUB_ACTION_PATH/pulumi_preview_comment.py"
+    - name: Maintain preview comment
+      id: comment
+      if: ${{ !cancelled() && steps.report.outputs.operation != '' }}
+      continue-on-error: true
+      uses: GoSimulate/shared-workflows/actions/bot-comment@65405f059ce7edf06225c627be770a5d7e676c35
+      with:
+        key: ${{ steps.report.outputs.key }}
+        operation: ${{ steps.report.outputs.operation }}
+        content-path: ${{ steps.report.outputs.content-path }}
+    - name: Check preview comment outcome
+      if: ${{ !cancelled() && steps.comment.outcome == 'failure' }}
+      shell: bash
+      env:
+        ERROR_STATUS: ${{ steps.comment.outputs.error-status }}
+        RATE_LIMITED: ${{ steps.comment.outputs.rate-limited }}
+      run: |
+        if [[ "$ERROR_STATUS" == '403' && "$RATE_LIMITED" == 'false' ]]; then
+          echo 'GitHub denied permission to publish the preview comment; the job summary has the result.' >&2
+        elif [[ "$ERROR_STATUS" == '403' && "$RATE_LIMITED" == 'true' ]]; then
+          echo 'GitHub rate-limited the preview comment request (HTTP 403).' >&2
+          exit 1
+        else
+          echo 'The preview comment request failed.' >&2
+          exit 1
+        fi

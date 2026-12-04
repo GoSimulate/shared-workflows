@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - 'actions/licence-compliance/**'
+      - 'actions/bot-comment/**'
       - '.github/workflows/licence-compliance-tests.yml'
   push:
     branches: [main]
     paths:
       - 'actions/licence-compliance/**'
+      - 'actions/bot-comment/**'
       - '.github/workflows/licence-compliance-tests.yml'
 
 permissions:

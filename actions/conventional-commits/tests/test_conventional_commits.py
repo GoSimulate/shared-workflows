@@ -72,7 +72,7 @@ class PullRequestHandler(BaseHTTPRequestHandler):
         self.send_response(204 if self.command == "DELETE" else self.server.comment_status)
         self.end_headers()
         if self.command != "DELETE":
-            self.wfile.write(b"{}")
+            self.wfile.write(b'{"id": 1}')
 
     do_POST = mutate
     do_PATCH = mutate
@@ -118,16 +118,31 @@ class ConventionalCommitsTests(unittest.TestCase):
         self.addCleanup(self.api.shutdown)
 
     def run_check(self, event: str = "pull_request") -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, str(SCRIPT)], cwd=self.root,
-            env=os.environ | {
-                "GITHUB_EVENT_NAME": event,
-                "GITHUB_EVENT_PATH": str(self.event),
-                "GITHUB_API_URL": f"http://127.0.0.1:{self.api.server_port}",
-                "GITHUB_REPOSITORY": "GoSimulate/example",
-                "GITHUB_TOKEN": "test-token",
-            }, capture_output=True, text=True, timeout=10,
+        output = self.root / "check-output"
+        output.write_text("")
+        environment = os.environ | {
+            "GITHUB_EVENT_NAME": event,
+            "GITHUB_EVENT_PATH": str(self.event),
+            "GITHUB_API_URL": f"http://127.0.0.1:{self.api.server_port}",
+            "GITHUB_REPOSITORY": "GoSimulate/example",
+            "GITHUB_TOKEN": "test-token",
+            "GITHUB_OUTPUT": str(output),
+            "RUNNER_TEMP": str(self.root),
+        }
+        result = subprocess.run([sys.executable, str(SCRIPT)], cwd=self.root, env=environment,
+                                capture_output=True, text=True, timeout=10)
+        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        if "operation" not in values:
+            return result
+        comment = subprocess.run(
+            [sys.executable, str(SCRIPT.parents[1] / "bot-comment/bot_comment.py")],
+            env=environment | {"BOT_COMMENT_KEY": "gosim-conventional-commits",
+                               "BOT_COMMENT_OPERATION": values["operation"],
+                               "BOT_COMMENT_CONTENT_PATH": values["content-path"]},
+            capture_output=True, text=True, timeout=10,
         )
+        return subprocess.CompletedProcess(result.args, result.returncode or comment.returncode,
+                                           result.stdout + comment.stdout, result.stderr + comment.stderr)
 
     def test_valid_title_and_commits_pass_without_a_checkout(self) -> None:
         result = self.run_check()
@@ -186,7 +201,7 @@ class ConventionalCommitsTests(unittest.TestCase):
         self.api.status = 403
         result = self.run_check()
         self.assertEqual(1, result.returncode)
-        self.assertIn("403", result.stdout)
+        self.assertIn("403", result.stdout + result.stderr)
         self.assertNotIn("test-token", result.stdout + result.stderr)
 
     def test_annotations_escape_untrusted_titles(self) -> None:
@@ -265,7 +280,7 @@ class ConventionalCommitsTests(unittest.TestCase):
         self.api.comment_status = 403
         result = self.run_check()
         self.assertEqual(1, result.returncode)
-        self.assertIn("403", result.stdout)
+        self.assertIn("403", result.stdout + result.stderr)
 
     def test_changed_title_does_not_publish_stale_results(self) -> None:
         self.api.title = "Bad title"

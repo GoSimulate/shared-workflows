@@ -8,6 +8,7 @@ import os
 import re
 from html import escape
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
@@ -30,59 +31,33 @@ def report_error(message: str) -> None:
     print(f"::error::{escaped}")
 
 
-def api_request(url: str, method: str = "GET", body: str | None = None) -> object:
-    data = json.dumps({"body": body}).encode() if body is not None else None
-    request = Request(url, data=data, method=method, headers={
+def api_request(url: str) -> object:
+    request = Request(url, headers={
         "Accept": "application/vnd.github+json",
         "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
         "X-GitHub-Api-Version": "2022-11-28",
-        "Content-Type": "application/json",
     })
     with urlopen(request, timeout=30) as response:
-        return None if response.status == 204 else json.load(response)
+        return json.load(response)
 
 
-def update_comment(pull_request_url: str, problems: list[str]) -> None:
-    repository_url, number = pull_request_url.rsplit("/pulls/", 1)
-    comments_url = f"{repository_url}/issues/{number}/comments"
-    comment_ids: list[int] = []
-    page = 1
-    while True:
-        comments = api_request(f"{comments_url}?per_page=100&page={page}")
-        if not isinstance(comments, list):
-            raise ValueError("GitHub returned invalid issue comments.")
-        for comment in comments:
-            if not isinstance(comment, dict):
-                raise ValueError("GitHub returned invalid issue comment metadata.")
-            author = comment.get("user")
-            body = comment.get("body")
-            if (isinstance(author, dict) and author.get("login") == "github-actions[bot]"
-                    and isinstance(body, str) and MARKER in body
-                    and isinstance(comment.get("id"), int)):
-                comment_ids.append(comment["id"])
-        if len(comments) < 100:
-            break
-        page += 1
-
-    if problems:
+def prepare_comment(problems: list[str]) -> None:
+    body = "\n".join([
+        MARKER, "### Conventional commit problems", "", *problems, "", FORMAT,
+        "Allowed types: feat, fix, perf, refactor, docs, test, build, ci, style, chore, revert.",
+        "Correct the PR title or amend the listed commits. This comment is removed when the check passes.",
+    ])
+    if len(body) > MAX_COMMENT_LENGTH:
         body = "\n".join([
-            MARKER, "### Conventional commit problems", "", *problems, "", FORMAT,
-            "Allowed types: feat, fix, perf, refactor, docs, test, build, ci, style, chore, revert.",
-            "Correct the PR title or amend the listed commits. This comment is removed when the check passes.",
+            MARKER, "### Conventional commit problems", "",
+            "Conventional commit violations were found in the PR title or commits.",
+            "The details exceed the comment length limit. Check the action log for the full list of violations.",
+            "This comment is removed when the check passes.",
         ])
-        if len(body) > MAX_COMMENT_LENGTH:
-            body = "\n".join([
-                MARKER, "### Conventional commit problems", "",
-                "Conventional commit violations were found in the PR title or commits.",
-                "The details exceed the comment length limit. Check the action log for the full list of violations.",
-                "This comment is removed when the check passes.",
-            ])
-        if comment_ids:
-            api_request(f"{repository_url}/issues/comments/{comment_ids.pop(0)}", "PATCH", body)
-        else:
-            api_request(comments_url, "POST", body)
-    for identifier in comment_ids:
-        api_request(f"{repository_url}/issues/comments/{identifier}", "DELETE")
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=os.environ["RUNNER_TEMP"], suffix=".md", delete=False) as report:
+        report.write(body)
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        output.write(f"operation={'upsert' if problems else 'delete'}\ncontent-path={report.name}\n")
 
 
 def code(text: str) -> str:
@@ -137,7 +112,7 @@ def check_pull_request(url: str, expected_head: str) -> int:
     if (not isinstance(current, dict) or current.get("title") != title or current.get("commits") != count
             or not isinstance(current_head, dict) or current_head.get("sha") != expected_head):
         raise ValueError("The pull request changed during validation. Rerun the check.")
-    update_comment(url, problems)
+    prepare_comment(problems)
     print(f"Checked the PR title and {checked} commit(s); found {len(problems)} invalid message(s).")
     return int(bool(problems))
 

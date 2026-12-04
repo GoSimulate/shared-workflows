@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - 'actions/pulumi-preview/**'
+      - 'actions/bot-comment/**'
       - '.github/workflows/pulumi-preview-tests.yml'
   push:
     branches: [main]
     paths:
       - 'actions/pulumi-preview/**'
+      - 'actions/bot-comment/**'
       - '.github/workflows/pulumi-preview-tests.yml'
 
 permissions:

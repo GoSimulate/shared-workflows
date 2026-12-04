@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - 'actions/canonical-file-guard/**'
+      - 'actions/bot-comment/**'
       - '.github/workflows/canonical-file-guard-tests.yml'
   push:
     branches: [main]
     paths:
       - 'actions/canonical-file-guard/**'
+      - 'actions/bot-comment/**'
       - '.github/workflows/canonical-file-guard-tests.yml'
 
 permissions:
