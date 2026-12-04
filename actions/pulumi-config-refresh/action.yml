@@ -1,0 +1,29 @@
+name: Pulumi configuration refresh
+description: Restore selected recorded configuration values without replacing other checkout configuration.
+inputs:
+  stack:
+    description: Pulumi stack name.
+    required: true
+  working-directory:
+    description: Directory containing the Pulumi project.
+    default: '.'
+  keys:
+    description: Newline-separated required configuration keys, including their namespaces.
+    default: ''
+  optional-keys:
+    description: Newline-separated configuration keys to restore only when recorded in the backend.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v10.3.0
+      with:
+        enable-cache: true
+    - name: Restore selected configuration
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PULUMI_CONFIG_REFRESH_STACK: ${{ inputs.stack }}
+        PULUMI_CONFIG_REFRESH_KEYS: ${{ inputs.keys }}
+        PULUMI_CONFIG_REFRESH_OPTIONAL_KEYS: ${{ inputs.optional-keys }}
+      run: uv run --script "$GITHUB_ACTION_PATH/pulumi_config_refresh.py"

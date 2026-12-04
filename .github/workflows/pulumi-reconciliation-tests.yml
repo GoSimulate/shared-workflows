@@ -1,0 +1,103 @@
+name: Pulumi configuration and reconciliation tests
+
+on:
+  pull_request:
+    paths:
+      - 'actions/pulumi-config-refresh/**'
+      - 'actions/pulumi-reconcile/**'
+      - '.github/workflows/pulumi-reconciliation-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'actions/pulumi-config-refresh/**'
+      - 'actions/pulumi-reconcile/**'
+      - '.github/workflows/pulumi-reconciliation-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    env:
+      PULUMI_CONFIG_PASSPHRASE: ''
+      PULUMI_SKIP_UPDATE_CHECK: 'true'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
+      - name: Run configuration refresh tests
+        run: uv run --no-project python -m unittest discover -s actions/pulumi-config-refresh/tests -v
+      - name: Run reconciliation tests
+        run: uv run --no-project --with pyyaml==6.0.4 python -m unittest discover -s actions/pulumi-reconcile/tests -v
+      - uses: pulumi/actions@v7.0.0
+        with:
+          pulumi-version: '3.273.0'
+      - name: Prepare recorded configuration in a local backend
+        run: |
+          export PULUMI_HOME="$RUNNER_TEMP/pulumi-reconciliation-home"
+          echo "PULUMI_HOME=$PULUMI_HOME" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/pulumi-reconciliation-backend" "$RUNNER_TEMP/pulumi-reconciliation-project"
+          cd "$RUNNER_TEMP/pulumi-reconciliation-project"
+          printf 'name: reconciliation-test\nruntime: yaml\n' > Pulumi.yaml
+          pulumi login "file://$RUNNER_TEMP/pulumi-reconciliation-backend" --non-interactive
+          pulumi stack init smoke --non-interactive
+          pulumi config set reconciliation-test:image deployed --non-interactive
+          pulumi config set reconciliation-test:unrelated recorded --non-interactive
+          printf 'recorded-secret\nsecond line\n' | pulumi config set reconciliation-test:token --secret --raw --non-interactive
+          pulumi up --yes --non-interactive --suppress-outputs
+          pulumi config set reconciliation-test:image candidate --non-interactive
+          pulumi config set reconciliation-test:unrelated proposed --non-interactive
+          pulumi config set reconciliation-test:token candidate-secret --secret --non-interactive
+      - name: Restore selected configuration
+        uses: ./actions/pulumi-config-refresh
+        with:
+          stack: smoke
+          working-directory: ${{ runner.temp }}/pulumi-reconciliation-project
+          keys: |
+            reconciliation-test:image
+            reconciliation-test:token
+          optional-keys: |
+            reconciliation-test:worker
+      - name: Verify restored configuration and proposed values
+        working-directory: ${{ runner.temp }}/pulumi-reconciliation-project
+        run: |
+          pulumi config --json --show-secrets > "$RUNNER_TEMP/restored-config.json"
+          jq -e '."reconciliation-test:image".value == "deployed" and
+            ."reconciliation-test:unrelated".value == "proposed" and
+            ."reconciliation-test:token".secret == true and
+            ."reconciliation-test:token".value == "recorded-secret\nsecond line\n" and
+            (has("reconciliation-test:worker") | not)' "$RUNNER_TEMP/restored-config.json"
+      - name: Reconcile restored deployment configuration
+        uses: ./actions/pulumi-reconcile
+        with:
+          stack: smoke
+          working-directory: ${{ runner.temp }}/pulumi-reconciliation-project
+          config: |
+            reconciliation-test:image: rollback-image
+            reconciliation-test:token:
+              value: reconciled-secret
+              secret: true
+      - name: Verify reconciliation is recorded without an update
+        working-directory: ${{ runner.temp }}/pulumi-reconciliation-project
+        run: |
+          pulumi stack history --json > "$RUNNER_TEMP/history.json"
+          jq -e '.[0].kind == "refresh" and .[0].result == "succeeded"' "$RUNNER_TEMP/history.json"
+          pulumi config refresh --config-file "$RUNNER_TEMP/reconciled.yaml" --force --non-interactive
+          pulumi config --config-file "$RUNNER_TEMP/reconciled.yaml" --json --show-secrets > "$RUNNER_TEMP/reconciled-config.json"
+          jq -e '."reconciliation-test:image".value == "rollback-image" and
+            ."reconciliation-test:unrelated".value == "proposed" and
+            ."reconciliation-test:token".secret == true and
+            ."reconciliation-test:token".value == "reconciled-secret"' "$RUNNER_TEMP/reconciled-config.json"
+      - name: Reconcile a targeted resource
+        uses: ./actions/pulumi-reconcile
+        with:
+          stack: smoke
+          working-directory: ${{ runner.temp }}/pulumi-reconciliation-project
+          refreshMode: targetted
+          targets: |
+            urn:pulumi:smoke::reconciliation-test::pulumi:pulumi:Stack::reconciliation-test-smoke
