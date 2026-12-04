@@ -31,6 +31,41 @@ jobs:
       - uses: GoSimulate/shared-workflows/actions/canonical-file-guard@main
 ```
 
+## Conventional commits
+
+`actions/conventional-commits` validates the PR title and every incoming commit
+subject. Types must be lowercase: `feat`, `fix`, `perf`, `refactor`, `docs`,
+`test`, `build`, `ci`, `style`, `chore`, or `revert`. Scopes are optional,
+including ticket IDs such as `fix(GOS-199): correct the calculation`.
+Breaking changes can use `!`, as in `feat(core)!: replace the interface`.
+Commit bodies and `BREAKING CHANGE:` footers are allowed.
+
+Validation failure fails the action and creates a PR comment listing the
+invalid title and each invalid commit's SHA and subject. Further failures
+update the same comment. A clean result deletes it. If the complete comment
+exceeds 65,536 characters, the comment directs readers to the action log,
+which retains all violations.
+
+The action needs `pull-requests: write` permission. It reads PR metadata through
+the GitHub API and does not check out or execute PR code. API errors, incomplete
+commit lists, and changed PR metadata fail the action. It has no inputs or outputs.
+
+```yaml
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited]
+permissions:
+  pull-requests: write
+concurrency:
+  group: conventional-commits-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  conventional-commits:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: GoSimulate/shared-workflows/actions/conventional-commits@main
+```
+
 ## Secret scan
 
 `actions/secret-scan` checks out the repository with full history and scans it
