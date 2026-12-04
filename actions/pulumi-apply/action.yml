@@ -27,6 +27,8 @@ runs:
   using: composite
   steps:
     - uses: astral-sh/setup-uv@v10.3.0
+      with:
+        enable-cache: true
     - name: Refresh, preview and apply infrastructure
       id: apply
       shell: bash

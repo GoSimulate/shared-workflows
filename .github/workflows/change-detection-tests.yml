@@ -26,6 +26,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
       - name: Run change detection tests
         run: uv run --no-project python -m unittest discover -s actions/change-detection/tests -v
       - name: Verify change detection against a known push

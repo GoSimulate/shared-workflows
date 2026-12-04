@@ -25,5 +25,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
       - name: Run conventional commit tests
         run: uv run --no-project python -m unittest discover -s actions/conventional-commits/tests -v

@@ -32,6 +32,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
       - name: Run publish tests
         run: uv run --no-project python -m unittest discover -s actions/ecr-publish/tests -v
       - name: Prepare the local image and ECR login fixture
