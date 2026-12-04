@@ -5,8 +5,51 @@ Composite GitHub Actions for GoSimulate CI and CD. Call an action with
 
 The calling workflow controls triggers, job permissions, runners, and job
 dependencies. The examples below use Linux runners. Secret scanning requires
-Docker. Python actions call `astral-sh/setup-uv` before running their
-scripts. Callers do not need a separate uv installation step.
+Docker and runs its scan directly in Bash. Python actions call
+`astral-sh/setup-uv` with caching enabled before running their scripts. Test
+workflows also enable uv caching. Callers do not need a separate uv installation
+step.
+
+## Bot comment
+
+`actions/bot-comment` maintains a keyed PR comment using `github.token`. It reads
+the PR number from the current event and requires `pull-requests: write`.
+The action does not require a checkout.
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `key` | Required | Stable key stored as `<!-- KEY -->` on the comment's first line. |
+| `operation` | Required | `upsert` creates or updates the comment. `delete` removes matching comments and succeeds when none exist. |
+| `content` | Empty | Comment text for `upsert`. Supply this or `content-path`. |
+| `content-path` | Empty | UTF-8 file containing the comment text for `upsert`. |
+| `create-if-missing` | `'true'` | Set `'false'` to update an existing comment without creating one. |
+
+Only comments authored by `github-actions[bot]` with the matching first-line
+marker are changed. Upsert retains one matching comment and removes duplicates.
+If the content already starts with the marker, the action preserves it without
+adding another marker.
+
+```yaml
+permissions:
+  pull-requests: write
+steps:
+  - uses: GoSimulate/shared-workflows/actions/bot-comment@main
+    with:
+      key: package-check
+      operation: upsert
+      content-path: artifacts/package-report.md
+```
+
+Use the same key with `operation: delete` to remove the comment. Content is not
+required for deletion. Use distinct keys for reports that must coexist, such as
+`pulumi-preview:production` and `pulumi-preview:development`.
+
+The caller controls report formatting, stale-head checks, failure reporting,
+and recovery behaviour. GitHub API errors fail the action. The `error-status`
+output contains the HTTP status for a failed request, and `rate-limited` reports
+`'true'` for a rate-limit response. Callers that tolerate permission failures
+can use those outputs with `continue-on-error`. The `comment-id` output identifies
+the retained comment after a successful upsert.
 
 ## Canonical file guard
 
