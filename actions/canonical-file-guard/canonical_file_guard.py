@@ -5,27 +5,15 @@
 # ]
 # ///
 
-import json
 import os
-from tempfile import TemporaryFile
-from typing import TypedDict, cast
-from urllib.request import Request, urlopen
+from pathlib import Path
+from tempfile import NamedTemporaryFile, TemporaryFile
 
 from git import Repo
 
 
 MARKER = "<!-- gosim-canonical-file-guard -->"
 SOURCE = "https://github.com/GoSimulate/github-infra/tree/main/infra/Github.Infrastructure/CanonicalFiles"
-
-
-class CommentUser(TypedDict):
-    login: str
-
-
-class Comment(TypedDict):
-    id: int
-    user: CommentUser | None
-    body: str | None
 
 
 def canonical_files(repository: Repo) -> set[str]:
@@ -42,45 +30,16 @@ def canonical_files(repository: Repo) -> set[str]:
     }
 
 
-def update_comment(paths: list[str], api: str, repository: str, pr_number: str, token: str) -> None:
-    comments_url = f"{api}/repos/{repository}/issues/{pr_number}/comments"
-
-    def api_request(url: str, method: str = "GET", body: str | None = None) -> tuple[object, str | None]:
-        payload = json.dumps({"body": body}).encode() if body is not None else None
-        request = Request(url, data=payload, method=method, headers={
-            "Accept": "application/vnd.github+json",
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        })
-        with urlopen(request, timeout=30) as response:
-            result = None if response.status == 204 else json.load(response)
-            next_url = next((part.split(";", 1)[0].strip(" <>") for part in response.headers.get("Link", "").split(",") if 'rel="next"' in part), None)
-        return result, next_url
-
-    guard_comments: list[Comment] = []
-    page: str | None = f"{comments_url}?per_page=100"
-    while page:
-        result, page = api_request(page)
-        for comment in cast(list[Comment], result):
-            if (comment.get("user") or {}).get("login") == "github-actions[bot]" and MARKER in (comment.get("body") or ""):
-                guard_comments.append(comment)
-
+def prepare_comment(paths: list[str]) -> None:
     body = "\n".join([
-        MARKER,
-        "### Canonical files changed",
-        "",
-        *(f"- `{path}`" for path in paths),
-        "",
+        MARKER, "### Canonical files changed", "",
+        *(f"- `{path}`" for path in paths), "",
         f"These files are managed in [GoSimulate/github-infra]({SOURCE}). Make the corresponding changes there instead.",
     ])
-    if not paths:
-        for comment in guard_comments:
-            api_request(f"{api}/repos/{repository}/issues/comments/{comment['id']}", "DELETE")
-    elif guard_comments:
-        api_request(f"{api}/repos/{repository}/issues/comments/{guard_comments[0]['id']}", "PATCH", body)
-    else:
-        api_request(comments_url, "POST", body)
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=os.environ["RUNNER_TEMP"], suffix=".md", delete=False) as report:
+        report.write(body)
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        output.write(f"operation={'upsert' if paths else 'delete'}\ncontent-path={report.name}\n")
 
 
 def main() -> int:
@@ -99,10 +58,7 @@ def main() -> int:
         escaped = path.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
         print(f"::error::Canonical file changed: {escaped}. Make the change in https://github.com/GoSimulate/github-infra instead.")
 
-    update_comment(
-        paths, os.environ["GITHUB_API_URL"].rstrip("/"), os.environ["GITHUB_REPOSITORY"],
-        os.environ["PR_NUMBER"], os.environ["GITHUB_TOKEN"],
-    )
+    prepare_comment(paths)
     return int(bool(paths))
 
 

@@ -13,6 +13,7 @@ runs:
       with:
         enable-cache: true
     - name: Check canonical file changes
+      id: check
       shell: bash
       env:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -20,3 +21,10 @@ runs:
         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
       run: uv run --script "$GITHUB_ACTION_PATH/canonical_file_guard.py"
+    - name: Maintain failure comment
+      if: ${{ !cancelled() && steps.check.outputs.operation != '' }}
+      uses: GoSimulate/shared-workflows/actions/bot-comment@65405f059ce7edf06225c627be770a5d7e676c35
+      with:
+        key: gosim-canonical-file-guard
+        operation: ${{ steps.check.outputs.operation }}
+        content-path: ${{ steps.check.outputs.content-path }}

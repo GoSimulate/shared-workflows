@@ -38,6 +38,8 @@ class CommentHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         later_page = self.path.endswith("page=2")
         comments = self.server.later_comments if later_page else self.server.comments
+        if self.server.later_comments and not later_page:
+            comments = comments + [{"id": 1000 + index, "user": {"login": "unrelated"}, "body": ""} for index in range(100 - len(comments))]
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         if self.server.later_comments and not later_page:
@@ -52,7 +54,7 @@ class CommentHandler(BaseHTTPRequestHandler):
         self.send_response(204 if self.command == "DELETE" else 200)
         self.end_headers()
         if self.command != "DELETE":
-            self.wfile.write(b"{}")
+            self.wfile.write(b'{"id": 1}')
 
     do_POST = _mutate
     do_PATCH = _mutate
@@ -115,10 +117,27 @@ class CanonicalFileGuardTests(unittest.TestCase):
             "GITHUB_TOKEN": "local-test-token",
             "RUNNER_TEMP": str(self.root),
         }
-        return subprocess.run(
+        output = self.root / "check-output"
+        output.write_text("")
+        event = self.root / "event.json"
+        event.write_text(json.dumps({"number": 1, "pull_request": {"head": {"sha": head}}}))
+        environment |= {"GITHUB_OUTPUT": str(output), "GITHUB_EVENT_PATH": str(event)}
+        result = subprocess.run(
             ["uv", "run", "--script", str(SCRIPT)], cwd=self.repository, env=environment,
             capture_output=True, text=True, timeout=10,
         )
+        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        if "operation" not in values:
+            return result
+        comment_result = subprocess.run(
+            ["uv", "run", "--script", str(SCRIPT.parents[1] / "bot-comment/bot_comment.py")],
+            env=environment | {"BOT_COMMENT_KEY": "gosim-canonical-file-guard",
+                               "BOT_COMMENT_OPERATION": values["operation"],
+                               "BOT_COMMENT_CONTENT_PATH": values["content-path"]},
+            capture_output=True, text=True, timeout=10,
+        )
+        return subprocess.CompletedProcess(result.args, result.returncode or comment_result.returncode,
+                                           result.stdout + comment_result.stdout, result.stderr + comment_result.stderr)
 
     def test_ordinary_change_passes_without_posting_a_comment(self) -> None:
         result = self.run_guard(self.change("ordinary.txt"))

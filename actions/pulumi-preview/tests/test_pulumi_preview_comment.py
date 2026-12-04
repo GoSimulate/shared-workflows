@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import tempfile
+import textwrap
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -39,9 +40,9 @@ class CommentHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path == f"/repos/{REPOSITORY}/pulls/1":
             self.respond({"head": {"sha": self.server.head}})
-        elif self.path == f"{COMMENTS}?per_page=100":
-            self.respond(self.server.pages[0], f'{self.server.url}{COMMENTS}?page=2')
-        elif self.path == f"{COMMENTS}?page=2":
+        elif self.path == f"{COMMENTS}?per_page=100&page=1":
+            self.respond(self.server.pages[0] + [{"id": 1000 + index, "user": {"login": "unrelated"}, "body": ""} for index in range(100 - len(self.server.pages[0]))] if self.server.pages[1] else self.server.pages[0])
+        elif self.path == f"{COMMENTS}?per_page=100&page=2":
             self.respond(self.server.pages[1])
         else:
             self.send_error(404)
@@ -62,7 +63,7 @@ class CommentHandler(BaseHTTPRequestHandler):
                 self.send_response(204)
                 self.end_headers()
             else:
-                self.respond({})
+                self.respond({"id": 1})
         else:
             self.send_response(self.server.mutation_response)
             self.send_header("Content-Type", "application/json")
@@ -99,23 +100,69 @@ class PulumiPreviewCommentTests(unittest.TestCase):
         self.addCleanup(server.join)
         self.addCleanup(self.api.shutdown)
 
-    def report(self, outcome: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            ["uv", "run", "--script", str(SCRIPT)],
-            env=os.environ | {
-                "GITHUB_API_URL": self.api.url,
-                "GITHUB_EVENT_PATH": str(self.event),
-                "GITHUB_REPOSITORY": REPOSITORY,
-                "GITHUB_RUN_ID": "123",
-                "GITHUB_SERVER_URL": "https://github.example",
-                "GITHUB_STEP_SUMMARY": str(self.summary),
-                "GITHUB_TOKEN": "local-test-token",
-                "PULUMI_PREVIEW_DIGEST_PATH": str(self.digest),
-                "PULUMI_PREVIEW_OUTCOME": outcome,
-                "PULUMI_PREVIEW_STACK": "prototype",
-            },
+    def report(self, outcome: str, stack: str = "prototype") -> subprocess.CompletedProcess[str]:
+        output = self.root / "check-output"
+        output.write_text("")
+        environment = os.environ | {
+            "GITHUB_API_URL": self.api.url,
+            "GITHUB_EVENT_PATH": str(self.event),
+            "GITHUB_REPOSITORY": REPOSITORY,
+            "GITHUB_RUN_ID": "123",
+            "GITHUB_SERVER_URL": "https://github.example",
+            "GITHUB_STEP_SUMMARY": str(self.summary),
+            "GITHUB_TOKEN": "local-test-token",
+            "GITHUB_OUTPUT": str(output),
+            "RUNNER_TEMP": str(self.root),
+            "PULUMI_PREVIEW_DIGEST_PATH": str(self.digest),
+            "PULUMI_PREVIEW_OUTCOME": outcome,
+            "PULUMI_PREVIEW_STACK": stack,
+        }
+        result = subprocess.run(["uv", "run", "--script", str(SCRIPT)], env=environment,
+                                capture_output=True, text=True, timeout=10)
+        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        if "operation" not in values:
+            return result
+        output.write_text("")
+        comment_result = subprocess.run(
+            ["uv", "run", "--script", str(SCRIPT.parents[1] / "bot-comment/bot_comment.py")],
+            env=environment | {"BOT_COMMENT_KEY": values["key"],
+                               "BOT_COMMENT_OPERATION": values["operation"],
+                               "BOT_COMMENT_CONTENT_PATH": values["content-path"]},
             capture_output=True, text=True, timeout=10,
         )
+        comment_values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        policy = subprocess.CompletedProcess([], 0, "", "")
+        if comment_result.returncode:
+            action = SCRIPT.with_name("action.yml").read_text()
+            command = textwrap.dedent(action.rsplit("      run: |\n", 1)[1])
+            policy = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", command],
+                env=environment | {"ERROR_STATUS": comment_values.get("error-status", ""),
+                                   "RATE_LIMITED": comment_values.get("rate-limited", "false")},
+                capture_output=True, text=True, timeout=10,
+            )
+        return subprocess.CompletedProcess(result.args, result.returncode or policy.returncode,
+                                           result.stdout + comment_result.stdout + policy.stdout,
+                                           result.stderr + comment_result.stderr + policy.stderr)
+
+    def test_stack_name_cannot_inject_comment_outputs(self) -> None:
+        self.digest.write_text(json.dumps({"steps": []}))
+        result = self.report("success", "prototype\noperation=delete")
+        self.assertEqual(0, result.returncode, result.stderr)
+        ((method, _, body),) = self.api.mutations
+        self.assertEqual("POST", method)
+        self.assertTrue(body.startswith("<!-- pulumi-preview:prototype operation=delete -->"))
+
+    def test_double_hyphen_stack_updates_and_removes_legacy_comment(self) -> None:
+        self.digest.write_text(json.dumps({"steps": []}))
+        self.api.pages[0] = [comment(12, body="<!-- pulumi-preview:preview--feature -->\nPrevious report")]
+        updated = self.report("success", "preview--feature")
+        self.assertEqual(0, updated.returncode, updated.stderr)
+        skipped = self.report("skipped", "preview--feature")
+        self.assertEqual(0, skipped.returncode, skipped.stderr)
+        self.assertEqual([("PATCH", f"/repos/{REPOSITORY}/issues/comments/12"),
+                          ("DELETE", f"/repos/{REPOSITORY}/issues/comments/12")],
+                         [(method, path) for method, path, _ in self.api.mutations])
 
     def test_changes_are_grouped_and_values_stay_out_of_summary_and_comment(self) -> None:
         parent = "urn:pulumi:prototype::project::local:app:Component$aws:ecs/service:Service::parent"

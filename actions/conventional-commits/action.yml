@@ -8,7 +8,15 @@ runs:
       with:
         enable-cache: true
     - name: Check title and commits
+      id: check
       shell: bash
       env:
         GITHUB_TOKEN: ${{ github.token }}
       run: uv run --script "$GITHUB_ACTION_PATH/conventional_commits.py"
+    - name: Maintain failure comment
+      if: ${{ !cancelled() && steps.check.outputs.operation != '' }}
+      uses: GoSimulate/shared-workflows/actions/bot-comment@65405f059ce7edf06225c627be770a5d7e676c35
+      with:
+        key: gosim-conventional-commits
+        operation: ${{ steps.check.outputs.operation }}
+        content-path: ${{ steps.check.outputs.content-path }}

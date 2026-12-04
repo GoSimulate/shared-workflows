@@ -60,7 +60,7 @@ class CommentHandler(BaseHTTPRequestHandler):
     def mutate(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.mutations.append((self.command, self.path, body["body"]))
-        self.respond({})
+        self.respond({"id": 1})
 
     do_POST = mutate
     do_PATCH = mutate
@@ -101,15 +101,33 @@ class LicenceCommentTests(unittest.TestCase):
             "GITHUB_SERVER_URL": "https://github.com",
             "ORT_RESULTS_PATH": str(self.root),
             "ORT_SUCCEEDED": str(succeeded).lower(),
+            "GITHUB_TOKEN": "local-test-token",
+            "GITHUB_OUTPUT": str(self.root / "check-output"),
+            "RUNNER_TEMP": str(self.root),
         }
 
     def run_local_comment(self, *, succeeded: bool = False) -> subprocess.CompletedProcess[str]:
         self.event_path.write_text(json.dumps({"number": 12, "pull_request": {"head": {"sha": "head-sha"}}}))
-        return subprocess.run(
-            ["uv", "run", "--script", str(SCRIPT)],
-            env=self.environment("pull_request", succeeded=succeeded),
+        output = self.root / "check-output"
+        output.write_text("")
+        environment = self.environment("pull_request", succeeded=succeeded)
+        result = subprocess.run(
+            ["uv", "run", "--script", str(SCRIPT)], env=environment,
             capture_output=True, text=True, timeout=10,
         )
+        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        if "operation" not in values:
+            return result
+        comment_result = subprocess.run(
+            ["uv", "run", "--script", str(SCRIPT.parents[1] / "bot-comment/bot_comment.py")],
+            env=environment | {"BOT_COMMENT_KEY": "ort-licence-compliance",
+                               "BOT_COMMENT_OPERATION": values["operation"],
+                               "BOT_COMMENT_CONTENT_PATH": values["content-path"],
+                               "BOT_COMMENT_CREATE_IF_MISSING": values["create-if-missing"]},
+            capture_output=True, text=True, timeout=10,
+        )
+        return subprocess.CompletedProcess(result.args, result.returncode or comment_result.returncode,
+                                           result.stdout + comment_result.stdout, result.stderr + comment_result.stderr)
 
 
     def test_local_failure_posts_escaped_findings_and_limits_table_size(self) -> None:

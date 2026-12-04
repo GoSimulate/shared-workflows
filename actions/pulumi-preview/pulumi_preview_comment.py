@@ -12,6 +12,7 @@ import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Literal, NotRequired, TypedDict, cast
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -57,16 +58,6 @@ class PullRequestHead(TypedDict):
 class PullRequest(TypedDict):
     number: int
     head: PullRequestHead
-
-
-class CommentAuthor(TypedDict):
-    login: str
-
-
-class Comment(TypedDict):
-    id: int
-    user: CommentAuthor | None
-    body: str | None
 
 
 @dataclass
@@ -270,50 +261,21 @@ def render_comment(stack: str, outcome: Outcome, digest: Digest | None, run_url:
     return body
 
 
-def api_request(
-    url: str, token: str, method: str = "GET", body: str | None = None,
-) -> tuple[object, str | None]:
-    payload = json.dumps({"body": body}).encode() if body is not None else None
-    request = Request(url, data=payload, method=method, headers={
+def current_head(url: str, token: str) -> str:
+    request = Request(url, headers={
         "Accept": "application/vnd.github+json",
         "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json",
         "X-GitHub-Api-Version": "2022-11-28",
     })
     with urlopen(request, timeout=30) as response:
-        content = None if response.status == 204 else json.load(response)
-        next_url = next((
-            part.split(";", 1)[0].strip(" <>")
-            for part in response.headers.get("Link", "").split(",")
-            if 'rel="next"' in part
-        ), None)
-    return content, next_url
+        return cast(PullRequest, json.load(response))["head"]["sha"]
 
 
-def publish_comment(
-    body: str, pull_request: PullRequest, repository_url: str, token: str, *, remove: bool = False,
-) -> None:
-    pr_number = pull_request["number"]
-    current, _ = api_request(f"{repository_url}/pulls/{pr_number}", token)
-    if cast(PullRequest, current)["head"]["sha"] != pull_request["head"]["sha"]:
-        print("The pull request head changed. The job summary has this run's preview.")
-        return
-
-    marker = body.splitlines()[0]
-    url = f"{repository_url}/issues/{pr_number}/comments"
-    page: str | None = f"{url}?per_page=100"
-    while page:
-        comments, page = api_request(page, token)
-        for comment in cast(list[Comment], comments):
-            user = comment["user"]
-            if user and user["login"] == "github-actions[bot]" and (comment["body"] or "").split("\n", 1)[0] == marker:
-                api_request(
-                    f"{repository_url}/issues/comments/{comment['id']}", token,
-                    "DELETE" if remove else "PATCH", None if remove else body,
-                )
-                return
-    if not remove:
-        api_request(url, token, "POST", body)
+def prepare_comment(body: str, stack: str, outcome: str) -> None:
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=os.environ["RUNNER_TEMP"], suffix=".md", delete=False) as report:
+        report.write(body)
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        output.write(f"operation={'delete' if outcome == 'skipped' else 'upsert'}\ncontent-path={report.name}\nkey=pulumi-preview:{safe(stack)}\n")
 
 
 def main() -> int:
@@ -343,10 +305,11 @@ def main() -> int:
 
     repository_url = f"{os.environ['GITHUB_API_URL'].rstrip('/')}/repos/{repository}"
     try:
-        publish_comment(
-            body, event["pull_request"], repository_url, os.environ["GITHUB_TOKEN"],
-            remove=outcome == "skipped",
-        )
+        pull_request = event["pull_request"]
+        if current_head(f"{repository_url}/pulls/{pull_request['number']}", os.environ["GITHUB_TOKEN"]) != pull_request["head"]["sha"]:
+            print("The pull request head changed. The job summary has this run's preview.")
+            return exit_code
+        prepare_comment(body, stack, outcome)
     except HTTPError as error:
         if error.code != 403:
             raise
