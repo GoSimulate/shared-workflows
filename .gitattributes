@@ -20,6 +20,7 @@ runtime/** -text -diff
 
 # Pulumi appends this repository's canonical file paths below.
 /.github/workflows/secret-scan.yml gosim-canonical
+/.github/workflows/conventional-commits.yml gosim-canonical
 /LICENSE gosim-canonical
 /CONTRIBUTORS.md gosim-canonical
 /.gitattributes gosim-canonical
