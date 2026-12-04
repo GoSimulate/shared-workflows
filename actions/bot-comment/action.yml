@@ -1,0 +1,48 @@
+name: Bot comment
+description: Create, update, or delete a keyed pull request comment authored by GitHub Actions.
+
+inputs:
+  key:
+    description: Stable comment key, stored as a hidden HTML marker.
+    required: true
+  operation:
+    description: Upsert creates or updates the comment; delete removes it if present.
+    required: true
+  content:
+    description: Comment content for upsert. Mutually exclusive with content-path.
+    default: ''
+  content-path:
+    description: UTF-8 file containing the comment content for upsert.
+    default: ''
+  create-if-missing:
+    description: Set false to update an existing comment without creating one.
+    default: 'true'
+
+outputs:
+  comment-id:
+    description: ID of the retained comment after a successful upsert.
+    value: ${{ steps.comment.outputs.comment-id }}
+  error-status:
+    description: HTTP status when a GitHub request fails; empty for other errors.
+    value: ${{ steps.comment.outputs.error-status }}
+  rate-limited:
+    description: Whether a failed GitHub request was rate-limited.
+    value: ${{ steps.comment.outputs.rate-limited }}
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v10.3.0
+      with:
+        enable-cache: true
+    - name: Maintain bot comment
+      id: comment
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        BOT_COMMENT_KEY: ${{ inputs.key }}
+        BOT_COMMENT_OPERATION: ${{ inputs.operation }}
+        BOT_COMMENT_CONTENT: ${{ inputs.content }}
+        BOT_COMMENT_CONTENT_PATH: ${{ inputs.content-path }}
+        BOT_COMMENT_CREATE_IF_MISSING: ${{ inputs.create-if-missing }}
+      run: uv run --script "$GITHUB_ACTION_PATH/bot_comment.py"
