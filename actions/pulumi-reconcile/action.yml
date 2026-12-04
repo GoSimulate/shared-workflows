@@ -1,0 +1,33 @@
+name: Pulumi reconciliation
+description: Set supplied configuration values and refresh resource state without deploying resources.
+inputs:
+  stack:
+    description: Pulumi stack name.
+    required: true
+  working-directory:
+    description: Directory containing the Pulumi project.
+    default: '.'
+  config:
+    description: YAML mapping of configuration keys to string values or value/secret objects.
+    default: '{}'
+  refreshMode:
+    description: 'Refresh scope: stack or targetted.'
+    default: stack
+  targets:
+    description: Newline-separated resource URNs. Required only for targetted refresh.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v10.3.0
+      with:
+        enable-cache: true
+    - name: Reconcile configuration and resource state
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PULUMI_RECONCILE_STACK: ${{ inputs.stack }}
+        PULUMI_RECONCILE_CONFIG: ${{ inputs.config }}
+        PULUMI_RECONCILE_REFRESH_MODE: ${{ inputs.refreshMode }}
+        PULUMI_RECONCILE_TARGETS: ${{ inputs.targets }}
+      run: uv run --script "$GITHUB_ACTION_PATH/pulumi_reconcile.py"

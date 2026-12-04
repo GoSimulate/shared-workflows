@@ -327,3 +327,66 @@ For targeted refresh, pass each URN on its own line:
 The `changes` output records whether preview found changes. The `applied` output is `true` only after a successful update, and `false` when the update is skipped or fails. `digest-path` points to captured preview stdout, which can be empty on failure and can contain resource inputs. Treat it as deployment data rather than publishing it indiscriminately.
 
 Refresh or preview failure prevents apply. Malformed preview JSON also fails the action. This action does not save or enforce an update plan; apply evaluates the program again. Target selection limits refresh only, not preview or apply.
+
+## Pulumi configuration refresh
+
+`actions/pulumi-config-refresh` restores selected scalar string configuration from the latest recorded stack deployment. It preserves other values in the checkout, including configuration changes proposed by a PR. It does not refresh resource state or deploy resources.
+
+```yaml
+- uses: GoSimulate/shared-workflows/actions/pulumi-config-refresh@main
+  with:
+    stack: production
+    working-directory: infra
+    keys: |
+      compute:orchestratorImageDigest
+    optional-keys: |
+      compute:workerImageDigest
+```
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `stack` | Required | Pulumi stack name. |
+| `working-directory` | `.` | Directory containing the Pulumi project. |
+| `keys` | Empty | Newline-separated required configuration keys. Missing keys fail before any local values change. |
+| `optional-keys` | Empty | Newline-separated keys to restore when recorded. Missing keys leave checkout values unchanged. |
+
+Supply at least one key across the two lists. Keys must include their namespaces and must be unique. Structured configuration values are rejected. Secret values retain their secret metadata, and multiline values retain trailing newlines. Recorded values are read into a temporary configuration file that is removed after the action. Values are passed to Pulumi through stdin and are not printed in action logs.
+
+The caller installs Pulumi, supplies backend access and any decryption credentials, and sets `RUNNER_TEMP`. Recorded configuration describes the latest Pulumi operation, so the deployment workflow must reconcile configuration after an external rollback.
+
+## Pulumi reconciliation
+
+`actions/pulumi-reconcile` sets supplied configuration values, then refreshes resource state so Pulumi records those values in the backend. It does not run preview or update. The caller decides when reconciliation is appropriate and supplies the values to restore.
+
+```yaml
+- uses: GoSimulate/shared-workflows/actions/pulumi-reconcile@main
+  with:
+    stack: production
+    working-directory: infra
+    config: |
+      compute:orchestratorImageDigest: ${{ steps.production.outputs.digest }}
+    refreshMode: targetted
+    targets: |
+      urn:pulumi:production::project::aws:ecs/service:Service::service
+```
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `stack` | Required | Pulumi stack name. |
+| `working-directory` | `.` | Directory containing the Pulumi project. |
+| `config` | `{}` | YAML mapping of namespaced keys to string values or objects containing `value` and `secret`. |
+| `refreshMode` | `stack` | `stack` refreshes the whole stack; `targetted` refreshes only `targets`. |
+| `targets` | Empty | Newline-separated resource URNs. Required for `targetted`; rejected for `stack`. |
+
+Quote numeric and boolean values. A string value is stored as plaintext. To encrypt a value, supply an object:
+
+```yaml
+    config: |
+      project:token:
+        value: ${{ toJSON(secrets.SERVICE_TOKEN) }}
+        secret: true
+```
+
+The action validates all inputs before invoking Pulumi. Configuration failures prevent refresh; refresh failures fail the action. Configuration changes are not transactional: a later failure can leave earlier local configuration changes in place. Pulumi diagnostics are suppressed because they can contain configuration values. A failed refresh can record operation history or partial state and can require recovery.
+
+The caller provides the Pulumi CLI, language tooling, backend and provider credentials, and deployment concurrency. Target selection limits resource refresh only; all supplied configuration values are recorded.
