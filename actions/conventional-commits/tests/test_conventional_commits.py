@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SCRIPT = Path(__file__).resolve().parents[1] / "conventional_commits.py"
 VALID_MESSAGE = runpy.run_path(str(SCRIPT))["valid_message"]
+MARKER = "<!-- gosim-conventional-commits -->"
 
 
 def commit(sha: str, message: str) -> dict[str, object]:
@@ -28,6 +29,10 @@ class PullRequestApi(ThreadingHTTPServer):
         self.status = 200
         self.requests: list[str] = []
         self.authorisations: list[str | None] = []
+        self.comments: list[dict[str, object]] = []
+        self.mutations: list[tuple[str, str, object]] = []
+        self.comment_status = 200
+        self.title_after_commits: str | None = None
 
 
 class PullRequestHandler(BaseHTTPRequestHandler):
@@ -51,9 +56,27 @@ class PullRequestHandler(BaseHTTPRequestHandler):
         elif self.path.startswith("/repos/GoSimulate/example/pulls/1/commits?per_page=100&page="):
             page = int(self.path.rsplit("=", 1)[1])
             response = self.server.commits[(page - 1) * 100:page * 100]
+            if self.server.title_after_commits is not None:
+                self.server.title = self.server.title_after_commits
+        elif self.path.startswith("/repos/GoSimulate/example/issues/1/comments?per_page=100&page="):
+            page = int(self.path.rsplit("=", 1)[1])
+            response = self.server.comments[(page - 1) * 100:page * 100]
         else:
             response = {"error": "Unexpected API request"}
         self.wfile.write(json.dumps(response).encode())
+
+    def mutate(self) -> None:
+        length = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(length)) if length else None
+        self.server.mutations.append((self.command, self.path, body))
+        self.send_response(204 if self.command == "DELETE" else self.server.comment_status)
+        self.end_headers()
+        if self.command != "DELETE":
+            self.wfile.write(b"{}")
+
+    do_POST = mutate
+    do_PATCH = mutate
+    do_DELETE = mutate
 
 
 class ConventionalMessageTests(unittest.TestCase):
@@ -110,7 +133,8 @@ class ConventionalCommitsTests(unittest.TestCase):
         result = self.run_check()
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("Checked the PR title and 1 commit(s)", result.stdout)
-        self.assertEqual(["Bearer test-token", "Bearer test-token"], self.api.authorisations)
+        self.assertTrue(all(value == "Bearer test-token" for value in self.api.authorisations))
+        self.assertEqual([], self.api.mutations)
 
     def test_pull_request_target_is_supported(self) -> None:
         result = self.run_check("pull_request_target")
@@ -176,6 +200,80 @@ class ConventionalCommitsTests(unittest.TestCase):
         result = self.run_check("push")
         self.assertEqual(1, result.returncode)
         self.assertEqual([], self.api.requests)
+
+    def test_failure_comment_lists_title_and_invalid_commit_subjects(self) -> None:
+        self.api.title = "Bad PR title"
+        self.api.commits = [commit("first-sha", "Bad subject\n\nBody must not appear"),
+                            commit("good-sha", "fix: correct the model"),
+                            commit("head-sha", "Another bad subject")]
+        result = self.run_check()
+        self.assertEqual(1, result.returncode)
+        self.assertEqual(1, len(self.api.mutations))
+        method, path, payload = self.api.mutations[0]
+        self.assertEqual(("POST", "/repos/GoSimulate/example/issues/1/comments"), (method, path))
+        body = payload["body"]
+        self.assertIn(MARKER, body)
+        self.assertIn("PR title: <code>Bad PR title</code>", body)
+        self.assertIn("Commit <code>first-sha</code>: <code>Bad subject</code>", body)
+        self.assertIn("Commit <code>head-sha</code>: <code>Another bad subject</code>", body)
+        self.assertNotIn("good-sha", body)
+        self.assertNotIn("Body must not appear", body)
+
+    def test_invalid_title_alone_creates_a_comment(self) -> None:
+        self.api.title = "Bad PR title"
+        result = self.run_check()
+        self.assertEqual(1, result.returncode)
+        body = self.api.mutations[0][2]["body"]
+        self.assertIn("PR title: <code>Bad PR title</code>", body)
+        self.assertNotIn("- Commit", body)
+
+    def test_failure_updates_existing_comment_without_duplicating_it(self) -> None:
+        self.api.comments = [{"id": 42, "user": {"login": "github-actions[bot]"}, "body": MARKER}]
+        self.api.commits = [commit("head-sha", "Bad commit")]
+        result = self.run_check()
+        self.assertEqual(1, result.returncode)
+        self.assertEqual(1, len(self.api.mutations))
+        self.assertEqual(("PATCH", "/repos/GoSimulate/example/issues/comments/42"), self.api.mutations[0][:2])
+        self.assertIn("Bad commit", self.api.mutations[0][2]["body"])
+
+    def test_recovery_deletes_only_matching_bot_comments_on_all_pages(self) -> None:
+        self.api.comments = [
+            {"id": index, "user": {"login": "contributor"}, "body": MARKER}
+            for index in range(100)
+        ] + [
+            {"id": 101, "user": {"login": "github-actions[bot]"}, "body": "Other check"},
+            {"id": 102, "user": {"login": "github-actions[bot]"}, "body": MARKER},
+            {"id": 103, "user": {"login": "github-actions[bot]"}, "body": MARKER},
+        ]
+        result = self.run_check()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual([
+            ("DELETE", "/repos/GoSimulate/example/issues/comments/102", None),
+            ("DELETE", "/repos/GoSimulate/example/issues/comments/103", None),
+        ], self.api.mutations)
+
+    def test_comment_content_escapes_html_and_mentions(self) -> None:
+        self.api.title = "Bad <img src=x> @someone `title`"
+        result = self.run_check()
+        self.assertEqual(1, result.returncode)
+        body = self.api.mutations[0][2]["body"]
+        self.assertIn("<code>Bad &lt;img src=x&gt; @someone `title`</code>", body)
+        self.assertNotIn("<img", body)
+
+    def test_comment_permission_failure_fails_the_check(self) -> None:
+        self.api.title = "Bad title"
+        self.api.comment_status = 403
+        result = self.run_check()
+        self.assertEqual(1, result.returncode)
+        self.assertIn("403", result.stdout)
+
+    def test_changed_title_does_not_publish_stale_results(self) -> None:
+        self.api.title = "Bad title"
+        self.api.title_after_commits = "fix: corrected title"
+        result = self.run_check()
+        self.assertEqual(1, result.returncode)
+        self.assertIn("changed during validation", result.stdout)
+        self.assertEqual([], self.api.mutations)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 name: Conventional commits
-description: Validate the pull request title and every incoming commit message.
+description: Validate the PR title and every commit, maintaining a failure comment. Requires pull-requests write permission.
 
 runs:
   using: composite
