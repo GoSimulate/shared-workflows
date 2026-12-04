@@ -275,6 +275,47 @@ class ConventionalCommitsTests(unittest.TestCase):
         self.assertIn("changed during validation", result.stdout)
         self.assertEqual([], self.api.mutations)
 
+    def test_comment_at_the_length_limit_keeps_the_details(self) -> None:
+        self.api.title = "Bad title"
+        self.run_check()
+        initial_length = len(self.api.mutations.pop()[2]["body"])
+        self.api.title += "x" * (65_536 - initial_length)
+        result = self.run_check()
+        self.assertEqual(1, result.returncode)
+        body = self.api.mutations[0][2]["body"]
+        self.assertEqual(65_536, len(body))
+        self.assertIn(self.api.title, body)
+
+    def test_oversized_comment_posts_a_summary_and_keeps_details_in_the_log(self) -> None:
+        self.api.title = "Bad title"
+        self.run_check()
+        initial_length = len(self.api.mutations.pop()[2]["body"])
+        self.api.title += "x" * (65_537 - initial_length)
+        result = self.run_check()
+        self.assertEqual(1, result.returncode)
+        method, path, payload = self.api.mutations[0]
+        self.assertEqual(("POST", "/repos/GoSimulate/example/issues/1/comments"), (method, path))
+        body = payload["body"]
+        self.assertLessEqual(len(body), 65_536)
+        self.assertIn(MARKER, body)
+        self.assertIn("violations were found", body)
+        self.assertIn("Check the action log", body)
+        self.assertIn(f"Invalid PR title: {self.api.title}", result.stdout)
+
+    def test_oversized_commit_details_update_the_existing_comment_with_a_summary(self) -> None:
+        self.api.comments = [{"id": 42, "user": {"login": "github-actions[bot]"}, "body": MARKER}]
+        subject = "Bad commit " + "x" * 65_536
+        self.api.commits = [commit("head-sha", subject)]
+        result = self.run_check()
+        self.assertEqual(1, result.returncode)
+        self.assertEqual(1, len(self.api.mutations))
+        self.assertEqual(("PATCH", "/repos/GoSimulate/example/issues/comments/42"), self.api.mutations[0][:2])
+        body = self.api.mutations[0][2]["body"]
+        self.assertLessEqual(len(body), 65_536)
+        self.assertIn(MARKER, body)
+        self.assertIn("Check the action log", body)
+        self.assertIn(f"Invalid commit head-sha: {subject}", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

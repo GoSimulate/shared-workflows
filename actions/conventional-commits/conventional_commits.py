@@ -18,6 +18,7 @@ HEADER = re.compile(
 )
 FORMAT = "Use type(scope): description, with an optional scope and optional ! before the colon."
 MARKER = "<!-- gosim-conventional-commits -->"
+MAX_COMMENT_LENGTH = 65_536
 
 
 def valid_message(message: str) -> bool:
@@ -69,6 +70,13 @@ def update_comment(pull_request_url: str, problems: list[str]) -> None:
             "Allowed types: feat, fix, perf, refactor, docs, test, build, ci, style, chore, revert.",
             "Correct the PR title or amend the listed commits. This comment is removed when the check passes.",
         ])
+        if len(body) > MAX_COMMENT_LENGTH:
+            body = "\n".join([
+                MARKER, "### Conventional commit problems", "",
+                "Conventional commit violations were found in the PR title or commits.",
+                "The details exceed the comment length limit. Check the action log for the full list of violations.",
+                "This comment is removed when the check passes.",
+            ])
         if comment_ids:
             api_request(f"{repository_url}/issues/comments/{comment_ids.pop(0)}", "PATCH", body)
         else:
