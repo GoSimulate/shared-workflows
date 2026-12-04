@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "secret_scan.py"
+ACTION = Path(__file__).resolve().parents[1] / "action.yml"
 
 
 class SecretScanTests(unittest.TestCase):
@@ -42,8 +42,13 @@ class SecretScanTests(unittest.TestCase):
         return secret
 
     def run_scan(self) -> subprocess.CompletedProcess[str]:
+        command = next(
+            line.removeprefix("      run: ")
+            for line in ACTION.read_text().splitlines()
+            if line.startswith("      run: ")
+        )
         return subprocess.run(
-            ["uv", "run", "--script", str(SCRIPT)], cwd=self.repository,
+            ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", command], cwd=self.repository,
             capture_output=True, text=True, timeout=60,
         )
 
