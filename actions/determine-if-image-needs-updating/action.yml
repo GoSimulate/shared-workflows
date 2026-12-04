@@ -1,0 +1,45 @@
+name: Determine if image needs updating
+description: Compare source inputs with the deployed image, reuse a suitable digest, or request a build.
+inputs:
+  repository:
+    description: ECR repository name in the authenticated account.
+    required: true
+  deployed-digest:
+    description: Currently deployed sha256 image digest. Leave empty before the first deployment.
+    default: ''
+  source-paths:
+    description: Newline-separated Git pathspecs covering every input to the image build.
+    required: true
+  commit:
+    description: Full Git commit SHA to deploy.
+    default: ${{ github.sha }}
+  working-directory:
+    description: Git checkout directory with full history.
+    default: '.'
+  aws-region:
+    description: AWS region containing the ECR repository.
+    required: true
+outputs:
+  digest:
+    description: Reusable image digest, or empty when a build is required.
+    value: ${{ steps.determine.outputs.digest }}
+  build-required:
+    description: Whether a new image must be built, true or false.
+    value: ${{ steps.determine.outputs.build-required }}
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v10.3.0
+      with:
+        enable-cache: true
+    - name: Determine whether the image needs updating
+      id: determine
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        IMAGE_UPDATE_REPOSITORY: ${{ inputs.repository }}
+        IMAGE_UPDATE_DEPLOYED_DIGEST: ${{ inputs.deployed-digest }}
+        IMAGE_UPDATE_SOURCE_PATHS: ${{ inputs.source-paths }}
+        IMAGE_UPDATE_COMMIT: ${{ inputs.commit }}
+        IMAGE_UPDATE_AWS_REGION: ${{ inputs.aws-region }}
+      run: uv run --script "$GITHUB_ACTION_PATH/determine_image_update.py"
