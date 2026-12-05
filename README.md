@@ -671,3 +671,32 @@ The caller supplies AWS credentials and an AWS CLI version that supports service
       SUCCESSFUL
       ROLLBACK_SUCCESSFUL
 ```
+
+## Read an ECS service image
+
+Use `actions/read-ecs-service-image` to read a named container's image from the task definition currently referenced by an ECS service. It returns `task-definition`, `image` and `digest`. It requires existing AWS credentials with `ecs:DescribeServices` and `ecs:DescribeTaskDefinition` permissions.
+
+This action reads the service reference. It does not wait for deployment completion or establish which revision receives production traffic during a deployment. Call it after deployment or recovery has settled when recording the resulting image configuration.
+
+Unlike `pulumi-config-refresh`, which restores configuration recorded in Pulumi, this action reads ECS directly. Pass its digest to `pulumi-reconcile` to save the service's image into configuration and refresh resource state. Missing services or containers, failed AWS calls and images without an immutable SHA-256 digest fail without emitting outputs.
+
+```yaml
+- name: Read deployed image
+  id: deployed-image
+  uses: GoSimulate/shared-workflows/actions/read-ecs-service-image@main
+  with:
+    cluster: my-cluster
+    service: my-service
+    container: orchestrator
+    aws-region: eu-west-1
+
+- name: Reconcile image configuration and resource state
+  uses: GoSimulate/shared-workflows/actions/pulumi-reconcile@main
+  with:
+    stack: my-stack
+    working-directory: infra
+    config: |
+      compute:orchestratorImageDigest: ${{ steps.deployed-image.outputs.digest }}
+```
+
+Run the local tests with `uv run --no-project python -m unittest discover -s actions/read-ecs-service-image/tests -v`. The test workflow also invokes the composite action with a stub AWS CLI and checks all three public outputs.
