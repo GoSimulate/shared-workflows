@@ -455,3 +455,42 @@ The caller provides the AWS CLI, authenticated ECR read access, and a checkout w
 `digest` contains the reusable immutable digest, or is empty when `build-required` is `true`. `build-required` is always the string `true` or `false` on success. Failed actions do not report a build decision.
 
 Include the Dockerfile, shared projects, build configuration, dependency manifests, and other tracked inputs in `source-paths`. Reuse assumes that the supplied paths cover the build inputs and that a commit tag identifies the image's source correctly. This comparison cannot detect changes in external inputs such as a mutable base-image tag. Preserve deployment concurrency in the caller so another deployment cannot change the baseline while the decision is being used.
+
+## Identify an ECS deployment from a baseline
+
+Identifies the specific ECS service deployment created for an expected task definition after an update. The returned ARN lets validation, promotion, and rollback target that rollout.
+
+The action polls `list-service-deployments`, excludes the deployment ARNs captured before the update, and describes each new deployment's target service revision. Exactly one deployment with the expected task definition returns its ARN and `active=true`. Multiple matches fail.
+
+At timeout, the action returns an empty ARN and `active=false` only when the expected and baseline task definitions are equal and the latest poll found no new deployments. A changed task definition or an unrelated new deployment makes timeout fail. AWS errors and malformed responses fail immediately. `active` reports whether a deployment was identified, not its ECS status or readiness.
+
+Inputs are explicit values. The action does not read or update caller deployment-state files.
+
+| Input | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `cluster` | Yes | | ECS cluster name or ARN. |
+| `service` | Yes | | ECS service name or ARN. |
+| `aws-region` | Yes | | AWS region containing the service. |
+| `task-definition` | Yes | | Full expected task definition ARN. |
+| `baseline-deployment-arns` | No | Empty | Newline-separated service deployment ARNs captured before the update. |
+| `baseline-task-definition` | Yes | | Full task definition ARN used before the update. |
+| `timeout-seconds` | No | `180` | Positive integer polling timeout in seconds. AWS calls can extend the elapsed time. |
+
+| Output | Meaning |
+| --- | --- |
+| `deployment-arn` | Matching service deployment ARN, or empty when no deployment was created. |
+| `active` | String `true` when a deployment was identified, otherwise `false`. |
+
+Requires AWS CLI credentials with `ecs:ListServiceDeployments` and `ecs:DescribeServiceRevisions` access. This action only reads ECS state.
+
+```yaml
+- uses: GoSimulate/shared-workflows/actions/identify-ecs-deployment-from-baseline@main
+  id: candidate
+  with:
+    cluster: application
+    service: application
+    aws-region: eu-west-1
+    task-definition: ${{ steps.infrastructure.outputs.task-definition }}
+    baseline-deployment-arns: ${{ steps.baseline.outputs.deployment-arns }}
+    baseline-task-definition: ${{ steps.baseline.outputs.task-definition }}
+```
