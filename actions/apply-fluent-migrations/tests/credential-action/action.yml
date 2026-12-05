@@ -1,0 +1,33 @@
+name: Credential action fixture
+description: Record credential inputs without OIDC or AWS calls.
+inputs:
+  role-to-assume:
+    description: Credential action boundary input.
+    required: true
+  aws-region:
+    description: Credential action boundary input.
+    required: true
+  allowed-account-ids:
+    description: Credential action boundary input.
+    required: true
+  role-duration-seconds:
+    description: Credential action boundary input.
+    required: true
+  role-session-name:
+    description: Credential action boundary input.
+    required: true
+  unset-current-credentials:
+    description: Credential action boundary input.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        FIXTURE_ROLE: ${{ inputs.role-to-assume }}
+        FIXTURE_REGION: ${{ inputs.aws-region }}
+        FIXTURE_ACCOUNTS: ${{ inputs.allowed-account-ids }}
+        FIXTURE_DURATION: ${{ inputs.role-duration-seconds }}
+        FIXTURE_SESSION: ${{ inputs.role-session-name }}
+        FIXTURE_UNSET: ${{ inputs.unset-current-credentials }}
+      run: python "$GITHUB_ACTION_PATH/credentials.py"

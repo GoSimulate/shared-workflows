@@ -494,3 +494,52 @@ Requires AWS CLI credentials with `ecs:ListServiceDeployments` and `ecs:Describe
     baseline-deployment-arns: ${{ steps.baseline.outputs.deployment-arns }}
     baseline-task-definition: ${{ steps.baseline.outputs.task-definition }}
 ```
+
+## Apply FluentMigrator migrations
+
+Builds a FluentMigrator project and applies its migrations to PostgreSQL with RDS IAM authentication through an SSM relay. This keeps migration preparation, temporary database access, cleanup, and role restoration in one action. The action has no outputs.
+
+The caller supplies a checkout, a .NET SDK with MSBuild property-query support, AWS CLI, NuGet credentials, and a local tool manifest containing `dotnet-fm`. It requires an Ubuntu x64 runner with passwordless `sudo`, `curl`, and outbound HTTPS access. The action installs the Session Manager plugin if it is absent. Give the job `id-token: write` and configure OIDC trust for both supplied roles.
+
+| Input | Contract |
+| --- | --- |
+| `project` | Migration `.csproj`, or a directory containing exactly one `.csproj`. The action restores the local tool manifest from the caller's working directory, builds this project, and queries MSBuild `TargetPath` for the assembly. |
+| `aws-region` | Region for the relay and RDS database. |
+| `allowed-account-ids` | Comma-separated account IDs permitted for both roles. |
+| `migration-role-arn` | OIDC role with SSM start and terminate session permissions for the relay and document, and `rds-db:connect` for the database user. Assumed for 1,800 seconds. |
+| `restore-role-arn` | OIDC role restored with `always()` after preparation or migration failure, including a failed migration role assumption. Assumed for 3,600 seconds. |
+| `relay-instance-id` | SSM managed EC2 instance with access to the database. |
+| `tunnel-document` | Custom SSM document that fixes the remote database host and port and accepts a `localPortNumber` parameter. The remote destination must match `database-host` and `database-port`. |
+| `database-host` | RDS hostname used to sign the IAM token and verify the TLS certificate. |
+| `database-port` | Remote port used to sign the token. Default `5432`. |
+| `database-name` | Database to migrate. |
+| `database-user` | PostgreSQL user enabled for IAM authentication, with migration permissions. |
+| `configuration` | .NET build configuration. Default `Release`. |
+| `processor` | Default and only supported value `PostgreSQL`. |
+
+The migration phase has a five-minute execution limit. The action chooses a free local port and waits for both a session ID and a listening tunnel. A uniquely marked hosts entry maps the original database hostname to the local tunnel. The connection uses `VerifyFull` and the downloaded AWS RDS CA bundle. Connection values are quoted, the IAM token and connection string are masked, and external tool output is suppressed to prevent FluentMigrator from printing credentials. Errors identify the failing executable and exit code.
+
+Normal completion, failures, and SIGINT or SIGTERM trigger session termination, process cleanup, hosts entry removal, and temporary file removal. Role restoration runs as a separate `always()` step and clears existing credentials before assuming the supplied restore role. Forced runner termination or SIGKILL cannot guarantee cleanup or role restoration. Use an isolated runner because the hosts change is machine-wide. This action supports PostgreSQL RDS IAM over a custom SSM tunnel only.
+
+```yaml
+permissions:
+  contents: read
+  id-token: write
+
+steps:
+  # Check out the caller, install its .NET SDK and AWS CLI, and authenticate NuGet first.
+  - uses: GoSimulate/shared-workflows/actions/apply-fluent-migrations@main
+    with:
+      project: src/Database.Migrations
+      aws-region: eu-west-1
+      allowed-account-ids: '123456789012'
+      migration-role-arn: ${{ vars.MIGRATION_ROLE_ARN }}
+      restore-role-arn: ${{ vars.DEPLOY_ROLE_ARN }}
+      relay-instance-id: ${{ vars.DATABASE_RELAY_INSTANCE_ID }}
+      tunnel-document: ${{ vars.DATABASE_TUNNEL_DOCUMENT }}
+      database-host: ${{ vars.DATABASE_HOST }}
+      database-name: jobs
+      database-user: jobs_migrator
+```
+
+The tests use stub executables and a controlled local socket. The composite smoke replaces only the external credential action and checks input forwarding, role restoration, failure handling, and cleanup. These tests do not prove OIDC trust, AWS IAM permissions, SSM forwarding, certificate validation against a live database, or migration execution.
