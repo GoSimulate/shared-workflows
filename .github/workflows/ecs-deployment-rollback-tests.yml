@@ -1,0 +1,57 @@
+name: ECS deployment rollback tests
+
+on:
+  pull_request:
+    paths:
+      - 'actions/request-ecs-deployment-rollback/**'
+      - '.github/workflows/ecs-deployment-rollback-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'actions/request-ecs-deployment-rollback/**'
+      - '.github/workflows/ecs-deployment-rollback-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
+      - name: Test rollback requests with a stub AWS CLI and controlled time
+        run: uv run --no-project python -m unittest discover -s actions/request-ecs-deployment-rollback/tests -v
+      - name: Prepare the stub AWS CLI
+        run: uv run --no-project python actions/request-ecs-deployment-rollback/tests/prepare_smoke.py
+      - name: Request rollback of a known deployment through the composite action
+        id: known
+        uses: ./actions/request-ecs-deployment-rollback
+        with:
+          deployment-arn: arn:aws:ecs:eu-west-1:123456789012:service-deployment/cluster/service/candidate
+          cluster: cluster
+          service: service
+          aws-region: eu-west-1
+      - name: Discover and request rollback of a paused deployment through the composite action
+        id: discovered
+        uses: ./actions/request-ecs-deployment-rollback
+        with:
+          cluster: cluster
+          service: service
+          aws-region: eu-west-1
+          baseline-deployment-arns: |
+            arn:aws:ecs:eu-west-1:123456789012:service-deployment/cluster/service/baseline
+          discovery-timeout-seconds: '1'
+      - name: Verify the public outputs and all expected AWS operations
+        env:
+          KNOWN_ARN: ${{ steps.known.outputs.deployment-arn }}
+          DISCOVERED_ARN: ${{ steps.discovered.outputs.deployment-arn }}
+        run: |
+          [[ "$KNOWN_ARN" == arn:aws:ecs:eu-west-1:123456789012:service-deployment/cluster/service/candidate ]]
+          [[ "$DISCOVERED_ARN" == "$KNOWN_ARN" ]]
+          uv run --no-project python -c 'import json, os; from pathlib import Path; assert json.loads(Path(os.environ["AWS_STUB_STATE"]).read_text()) == []'

@@ -629,3 +629,45 @@ Rollback can accept both successful terminal statuses:
       SUCCESSFUL
       ROLLBACK_SUCCESSFUL
 ```
+
+## Request an ECS deployment rollback
+
+Resolves an ECS service deployment and requests rollback. It returns after AWS accepts the request. The separate `wait-for-ecs-deployment-to-complete` action checks the final deployment outcome.
+
+| Input | Required | Default | Contract |
+| --- | --- | --- | --- |
+| `deployment-arn` | No | Empty | Full known candidate service deployment ARN. Skips discovery when supplied. |
+| `cluster` | Yes | | ECS cluster name or ARN. |
+| `service` | Yes | | ECS service name or ARN. |
+| `aws-region` | Yes | | AWS region containing the service. |
+| `baseline-deployment-arns` | No | Empty | Newline-separated service deployment ARNs captured before the update. Empty means that every listed deployment is a candidate. |
+| `discovery-timeout-seconds` | No | `180` | Positive integer seconds to poll when `deployment-arn` is empty. |
+
+The `deployment-arn` output contains the resolved target, or an empty string when discovery times out without a new deployment. Discovery reads every page and excludes the baseline. Exactly one new deployment is accepted. Multiple new deployments fail immediately. AWS errors and malformed responses fail the action rather than reporting that no deployment exists. Input ARNs and returned deployments must match the requested region, cluster, and service.
+
+The action writes the resolved ARN before requesting rollback, so a failed mutation retains the identified target. `SUCCESSFUL`, `STOPPED`, `ROLLBACK_SUCCESSFUL`, `ROLLBACK_FAILED`, `ROLLBACK_REQUESTED`, and `ROLLBACK_IN_PROGRESS` return that ARN without a mutation. In particular, the action does not roll back an already successful rollout. Otherwise, it requests `ROLLBACK` for each pause hook awaiting action, or uses `stop-service-deployment --stop-type ROLLBACK` when no such hook exists. A successful step proves that the request was accepted or no request was needed. It does not prove that rollback succeeded.
+
+The caller supplies AWS credentials and an AWS CLI version that supports service deployments and pause hooks. Required permissions are `ecs:DescribeServiceDeployments`, `ecs:ContinueServiceDeployment`, and `ecs:StopServiceDeployment`, plus `ecs:ListServiceDeployments` for discovery. The action uses cached `uv` and standard-library Python.
+
+```yaml
+- name: Request deployment rollback
+  id: rollback
+  uses: GoSimulate/shared-workflows/actions/request-ecs-deployment-rollback@main
+  with:
+    deployment-arn: ${{ steps.candidate.outputs.deployment-arn }}
+    cluster: ${{ env.STACK }}
+    service: ${{ env.STACK }}
+    aws-region: ${{ env.AWS_REGION }}
+    baseline-deployment-arns: ${{ steps.baseline.outputs.deployment-arns }}
+    discovery-timeout-seconds: '180'
+
+- name: Wait for the deployment to settle
+  if: ${{ always() && steps.rollback.outcome == 'success' && steps.rollback.outputs.deployment-arn != '' }}
+  uses: GoSimulate/shared-workflows/actions/wait-for-ecs-deployment-to-complete@main
+  with:
+    deployment-arn: ${{ steps.rollback.outputs.deployment-arn }}
+    aws-region: ${{ env.AWS_REGION }}
+    successful-statuses: |
+      SUCCESSFUL
+      ROLLBACK_SUCCESSFUL
+```
