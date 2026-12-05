@@ -587,3 +587,45 @@ steps:
 ```
 
 The tests use stub executables and a controlled local socket. The composite smoke replaces only the external credential action and checks input forwarding, role restoration, failure handling, and cleanup. These tests do not prove OIDC trust, AWS IAM permissions, SSM forwarding, certificate validation against a live database, or migration execution.
+
+## Wait for an ECS deployment to complete
+
+Waits for one ECS service deployment to reach `SUCCESSFUL`, `ROLLBACK_SUCCESSFUL`, `ROLLBACK_FAILED`, or `STOPPED`. Requires Python through `uv`, the AWS CLI, and credentials with `ecs:DescribeServiceDeployments` access.
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `deployment-arn` | Required | Full service deployment ARN. An empty ARN is invalid. |
+| `aws-region` | Required | AWS region passed explicitly to every AWS CLI call. |
+| `timeout-seconds` | `1800` | Positive integer deadline in seconds, including AWS CLI calls. |
+| `successful-statuses` | `SUCCESSFUL` | Non-empty newline-separated list of unique accepted terminal statuses. |
+
+`outcome` contains the observed terminal status. A terminal status outside `successful-statuses` fails the action after writing `outcome`. A caller that needs this output after failure can use `continue-on-error: true` and inspect both `steps.<id>.outcome` and `steps.<id>.outputs.outcome`.
+
+Timeouts, AWS errors, malformed responses, and a response for a different deployment fail without a terminal outcome. The action only describes the supplied deployment. The caller handles conditions for no active deployment or no rollback ARN.
+
+Promotion accepts `SUCCESSFUL` by default:
+
+```yaml
+- name: Wait for promotion and bake to complete
+  id: promotion
+  if: ${{ success() && steps.candidate.outputs.active == 'true' && steps.e2e.outcome == 'success' }}
+  uses: GoSimulate/shared-workflows/actions/wait-for-ecs-deployment-to-complete@main
+  with:
+    deployment-arn: ${{ steps.candidate.outputs.deployment-arn }}
+    aws-region: eu-west-1
+```
+
+Rollback can accept both successful terminal statuses:
+
+```yaml
+- name: Wait for rollback to complete
+  id: recovery
+  if: ${{ always() && steps.rollback.outcome == 'success' && steps.rollback.outputs.deployment-arn != '' }}
+  uses: GoSimulate/shared-workflows/actions/wait-for-ecs-deployment-to-complete@main
+  with:
+    deployment-arn: ${{ steps.rollback.outputs.deployment-arn }}
+    aws-region: eu-west-1
+    successful-statuses: |
+      SUCCESSFUL
+      ROLLBACK_SUCCESSFUL
+```

@@ -1,0 +1,34 @@
+name: Wait for ECS deployment to complete
+description: Wait for one ECS service deployment to reach an accepted terminal status.
+inputs:
+  deployment-arn:
+    description: Full ECS service deployment ARN to poll. Must not be empty.
+    required: true
+  aws-region:
+    description: AWS region containing the ECS deployment.
+    required: true
+  timeout-seconds:
+    description: Maximum seconds to wait, including AWS CLI calls.
+    default: '1800'
+  successful-statuses:
+    description: Non-empty newline-separated list of unique accepted terminal statuses.
+    default: SUCCESSFUL
+outputs:
+  outcome:
+    description: Observed terminal status, including a rejected terminal status. Empty if no terminal status was observed.
+    value: ${{ steps.wait.outputs.outcome }}
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v10.3.0
+      with:
+        enable-cache: true
+    - name: Wait for the ECS deployment to complete
+      id: wait
+      shell: bash
+      env:
+        ECS_COMPLETION_DEPLOYMENT_ARN: ${{ inputs.deployment-arn }}
+        ECS_COMPLETION_AWS_REGION: ${{ inputs.aws-region }}
+        ECS_COMPLETION_TIMEOUT_SECONDS: ${{ inputs.timeout-seconds }}
+        ECS_COMPLETION_SUCCESSFUL_STATUSES: ${{ inputs.successful-statuses }}
+      run: uv run --script "$GITHUB_ACTION_PATH/wait_for_completion.py"
