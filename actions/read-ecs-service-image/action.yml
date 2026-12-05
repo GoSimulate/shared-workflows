@@ -1,0 +1,40 @@
+name: Read ECS service image
+description: Read an immutable container image from the task definition currently referenced by an ECS service.
+inputs:
+  cluster:
+    description: ECS cluster name or ARN.
+    required: true
+  service:
+    description: ECS service name or ARN.
+    required: true
+  container:
+    description: Container name in the service task definition.
+    required: true
+  aws-region:
+    description: AWS region containing the service.
+    required: true
+outputs:
+  task-definition:
+    description: Full task definition ARN currently referenced by the service.
+    value: ${{ steps.image.outputs.task-definition }}
+  image:
+    description: Container image reference including its immutable digest.
+    value: ${{ steps.image.outputs.image }}
+  digest:
+    description: SHA-256 image digest, including the sha256 prefix.
+    value: ${{ steps.image.outputs.digest }}
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v10.3.0
+      with:
+        enable-cache: true
+    - name: Read the service container image
+      id: image
+      shell: bash
+      env:
+        ECS_IMAGE_CLUSTER: ${{ inputs.cluster }}
+        ECS_IMAGE_SERVICE: ${{ inputs.service }}
+        ECS_IMAGE_CONTAINER: ${{ inputs.container }}
+        ECS_IMAGE_AWS_REGION: ${{ inputs.aws-region }}
+      run: uv run --script "$GITHUB_ACTION_PATH/read_service_image.py"

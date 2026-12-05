@@ -1,0 +1,45 @@
+name: ECS service image tests
+on:
+  pull_request:
+    paths:
+      - 'actions/read-ecs-service-image/**'
+      - '.github/workflows/ecs-service-image-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'actions/read-ecs-service-image/**'
+      - '.github/workflows/ecs-service-image-tests.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
+      - name: Test ECS service image readback
+        run: uv run --no-project python -m unittest discover -s actions/read-ecs-service-image/tests -v
+      - name: Prepare stub AWS CLI
+        run: uv run --no-project python actions/read-ecs-service-image/tests/prepare_smoke.py
+      - name: Read image through the composite action
+        id: image
+        uses: ./actions/read-ecs-service-image
+        with:
+          cluster: cluster
+          service: service
+          container: app
+          aws-region: eu-west-1
+      - name: Verify public outputs
+        env:
+          TASK: ${{ steps.image.outputs.task-definition }}
+          IMAGE: ${{ steps.image.outputs.image }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          [[ "$TASK" == arn:aws:ecs:eu-west-1:123456789012:task-definition/app:7 ]]
+          [[ "$DIGEST" == sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ]]
+          [[ "$IMAGE" == "123456789012.dkr.ecr.eu-west-1.amazonaws.com/app@$DIGEST" ]]
