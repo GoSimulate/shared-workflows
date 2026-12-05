@@ -1,0 +1,68 @@
+name: Identify ECS deployment tests
+
+on:
+  pull_request:
+    paths:
+      - 'actions/identify-ecs-deployment-from-baseline/**'
+      - '.github/workflows/identify-ecs-deployment-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'actions/identify-ecs-deployment-from-baseline/**'
+      - '.github/workflows/identify-ecs-deployment-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
+      - name: Test deployment identification with a stub AWS CLI and controlled time
+        run: uv run --no-project python -m unittest discover -s actions/identify-ecs-deployment-from-baseline/tests -v
+      - name: Prepare a stub AWS CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/identify-ecs-bin"
+          cp actions/identify-ecs-deployment-from-baseline/tests/aws_fixture.py "$RUNNER_TEMP/identify-ecs-bin/aws"
+          chmod +x "$RUNNER_TEMP/identify-ecs-bin/aws"
+          echo "$RUNNER_TEMP/identify-ecs-bin" >> "$GITHUB_PATH"
+      - name: Identify a deployment through the composite action
+        id: candidate
+        uses: ./actions/identify-ecs-deployment-from-baseline
+        with:
+          cluster: smoke-cluster
+          service: smoke-service
+          aws-region: eu-west-1
+          task-definition: arn:aws:ecs:eu-west-1:123456789012:task-definition/app:2
+          baseline-task-definition: arn:aws:ecs:eu-west-1:123456789012:task-definition/app:1
+          baseline-deployment-arns: |
+            arn:aws:ecs:eu-west-1:123456789012:service-deployment/cluster/service/baseline
+            arn:aws:ecs:eu-west-1:123456789012:service-deployment/cluster/service/other
+          timeout-seconds: '1'
+      - name: Identify an unchanged task through the composite action
+        id: unchanged
+        uses: ./actions/identify-ecs-deployment-from-baseline
+        with:
+          cluster: smoke-cluster
+          service: unchanged-service
+          aws-region: eu-west-1
+          task-definition: arn:aws:ecs:eu-west-1:123456789012:task-definition/app:2
+          baseline-task-definition: arn:aws:ecs:eu-west-1:123456789012:task-definition/app:2
+          timeout-seconds: '1'
+      - name: Verify public action outputs
+        env:
+          CANDIDATE_ARN: ${{ steps.candidate.outputs.deployment-arn }}
+          CANDIDATE_ACTIVE: ${{ steps.candidate.outputs.active }}
+          UNCHANGED_ARN: ${{ steps.unchanged.outputs.deployment-arn }}
+          UNCHANGED_ACTIVE: ${{ steps.unchanged.outputs.active }}
+        run: |
+          [[ "$CANDIDATE_ARN" == arn:aws:ecs:eu-west-1:123456789012:service-deployment/cluster/service/candidate ]]
+          [[ "$CANDIDATE_ACTIVE" == true ]]
+          [[ -z "$UNCHANGED_ARN" && "$UNCHANGED_ACTIVE" == false ]]

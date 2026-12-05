@@ -1,0 +1,49 @@
+name: Identify ECS deployment from baseline
+description: Identify the new ECS service deployment for an expected task definition.
+inputs:
+  cluster:
+    description: ECS cluster name or ARN.
+    required: true
+  service:
+    description: ECS service name or ARN.
+    required: true
+  aws-region:
+    description: AWS region containing the ECS service.
+    required: true
+  task-definition:
+    description: Full task definition ARN expected in the new deployment.
+    required: true
+  baseline-deployment-arns:
+    description: Newline-separated service deployment ARNs captured before the update. May be empty.
+    default: ''
+  baseline-task-definition:
+    description: Full task definition ARN used before the update.
+    required: true
+  timeout-seconds:
+    description: Seconds to poll before requiring an unchanged task definition and no new deployments.
+    default: '180'
+outputs:
+  deployment-arn:
+    description: Matching service deployment ARN, or empty when no deployment was created.
+    value: ${{ steps.identify.outputs.deployment-arn }}
+  active:
+    description: Whether a matching deployment was identified, true or false. Does not describe ECS deployment status.
+    value: ${{ steps.identify.outputs.active }}
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v10.3.0
+      with:
+        enable-cache: true
+    - name: Identify the candidate ECS deployment
+      id: identify
+      shell: bash
+      env:
+        ECS_IDENTIFY_CLUSTER: ${{ inputs.cluster }}
+        ECS_IDENTIFY_SERVICE: ${{ inputs.service }}
+        ECS_IDENTIFY_AWS_REGION: ${{ inputs.aws-region }}
+        ECS_IDENTIFY_TASK_DEFINITION: ${{ inputs.task-definition }}
+        ECS_IDENTIFY_BASELINE_DEPLOYMENT_ARNS: ${{ inputs.baseline-deployment-arns }}
+        ECS_IDENTIFY_BASELINE_TASK_DEFINITION: ${{ inputs.baseline-task-definition }}
+        ECS_IDENTIFY_TIMEOUT_SECONDS: ${{ inputs.timeout-seconds }}
+      run: uv run --script "$GITHUB_ACTION_PATH/identify_ecs_deployment.py"
