@@ -1,0 +1,46 @@
+name: Wait for ECS deployment test pause tests
+
+on:
+  pull_request:
+    paths:
+      - 'actions/wait-for-ecs-deployment-test-pause/**'
+      - '.github/workflows/wait-for-ecs-deployment-test-pause-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'actions/wait-for-ecs-deployment-test-pause/**'
+      - '.github/workflows/wait-for-ecs-deployment-test-pause-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
+      - name: Test pause polling with a stub AWS CLI and controlled time
+        run: uv run --no-project python -m unittest discover -s actions/wait-for-ecs-deployment-test-pause/tests -v
+      - name: Prepare a stub AWS CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/ecs-pause-bin"
+          cp actions/wait-for-ecs-deployment-test-pause/tests/aws_fixture.py "$RUNNER_TEMP/ecs-pause-bin/aws"
+          chmod +x "$RUNNER_TEMP/ecs-pause-bin/aws"
+          echo "$RUNNER_TEMP/ecs-pause-bin" >> "$GITHUB_PATH"
+      - name: Wait through the composite action
+        id: green
+        uses: ./actions/wait-for-ecs-deployment-test-pause
+        with:
+          deployment-arn: arn:aws:ecs:eu-west-1:123456789012:service-deployment/smoke-cluster/smoke-service/candidate
+          aws-region: eu-west-1
+          timeout-seconds: '1'
+      - name: Verify public action output
+        env:
+          HOOK_ID: ${{ steps.green.outputs.hook-id }}
+        run: '[[ "$HOOK_ID" == smoke-hook ]]'

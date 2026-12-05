@@ -1,0 +1,30 @@
+name: Wait for ECS deployment test pause
+description: Wait for a specific ECS deployment to pause after shifting test traffic.
+inputs:
+  deployment-arn:
+    description: Full ECS service deployment ARN to wait for.
+    required: true
+  aws-region:
+    description: AWS region containing the deployment.
+    required: true
+  timeout-seconds:
+    description: Positive integer polling timeout in seconds.
+    default: '1200'
+outputs:
+  hook-id:
+    description: ID of the single pause hook awaiting action after the test traffic shift.
+    value: ${{ steps.pause.outputs.hook-id }}
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v10.3.0
+      with:
+        enable-cache: true
+    - name: Wait for the test traffic pause
+      id: pause
+      shell: bash
+      env:
+        ECS_PAUSE_DEPLOYMENT_ARN: ${{ inputs.deployment-arn }}
+        ECS_PAUSE_AWS_REGION: ${{ inputs.aws-region }}
+        ECS_PAUSE_TIMEOUT_SECONDS: ${{ inputs.timeout-seconds }}
+      run: uv run --script "$GITHUB_ACTION_PATH/wait_for_test_pause.py"
