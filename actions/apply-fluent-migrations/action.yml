@@ -1,0 +1,104 @@
+name: Apply FluentMigrator migrations
+description: Build and apply PostgreSQL RDS IAM migrations through a custom SSM tunnel, then restore the caller role.
+
+inputs:
+  project:
+    description: Migration csproj or directory containing exactly one csproj.
+    required: true
+  aws-region:
+    description: AWS region containing the database and relay.
+    required: true
+  allowed-account-ids:
+    description: Comma-separated AWS account IDs allowed for both roles.
+    required: true
+  migration-role-arn:
+    description: OIDC role for the SSM tunnel and RDS IAM authentication.
+    required: true
+  restore-role-arn:
+    description: OIDC role to restore after the migration attempt.
+    required: true
+  relay-instance-id:
+    description: SSM managed EC2 relay instance ID.
+    required: true
+  tunnel-document:
+    description: Custom SSM document that fixes the remote destination and accepts localPortNumber.
+    required: true
+  database-host:
+    description: RDS hostname used for TLS verification and IAM signing.
+    required: true
+  database-name:
+    description: Database to migrate.
+    required: true
+  database-user:
+    description: PostgreSQL user enabled for RDS IAM authentication.
+    required: true
+  database-port:
+    description: Remote database port.
+    default: '5432'
+  configuration:
+    description: Migration build configuration.
+    default: 'Release'
+  processor:
+    description: Only PostgreSQL RDS IAM migrations are supported.
+    default: 'PostgreSQL'
+
+runs:
+  using: composite
+  steps:
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v10.3.0
+      with:
+        enable-cache: true
+    - name: Prepare migration tools
+      shell: bash
+      env:
+        MIGRATION_PROJECT: ${{ inputs.project }}
+        MIGRATION_AWS_REGION: ${{ inputs.aws-region }}
+        MIGRATION_ALLOWED_ACCOUNT_IDS: ${{ inputs.allowed-account-ids }}
+        MIGRATION_MIGRATION_ROLE_ARN: ${{ inputs.migration-role-arn }}
+        MIGRATION_RESTORE_ROLE_ARN: ${{ inputs.restore-role-arn }}
+        MIGRATION_RELAY_INSTANCE_ID: ${{ inputs.relay-instance-id }}
+        MIGRATION_TUNNEL_DOCUMENT: ${{ inputs.tunnel-document }}
+        MIGRATION_DATABASE_HOST: ${{ inputs.database-host }}
+        MIGRATION_DATABASE_NAME: ${{ inputs.database-name }}
+        MIGRATION_DATABASE_USER: ${{ inputs.database-user }}
+        MIGRATION_DATABASE_PORT: ${{ inputs.database-port }}
+        MIGRATION_CONFIGURATION: ${{ inputs.configuration }}
+        MIGRATION_PROCESSOR: ${{ inputs.processor }}
+      run: uv run --script "$GITHUB_ACTION_PATH/migrate.py" prepare
+    - name: Assume migration role
+      uses: aws-actions/configure-aws-credentials@v6.3.2
+      with:
+        role-to-assume: ${{ inputs.migration-role-arn }}
+        aws-region: ${{ inputs.aws-region }}
+        allowed-account-ids: ${{ inputs.allowed-account-ids }}
+        role-duration-seconds: 1800
+        role-session-name: fluent-migration-${{ github.run_id }}
+        unset-current-credentials: true
+    - name: Apply migrations
+      shell: bash
+      env:
+        MIGRATION_PROJECT: ${{ inputs.project }}
+        MIGRATION_AWS_REGION: ${{ inputs.aws-region }}
+        MIGRATION_ALLOWED_ACCOUNT_IDS: ${{ inputs.allowed-account-ids }}
+        MIGRATION_MIGRATION_ROLE_ARN: ${{ inputs.migration-role-arn }}
+        MIGRATION_RESTORE_ROLE_ARN: ${{ inputs.restore-role-arn }}
+        MIGRATION_RELAY_INSTANCE_ID: ${{ inputs.relay-instance-id }}
+        MIGRATION_TUNNEL_DOCUMENT: ${{ inputs.tunnel-document }}
+        MIGRATION_DATABASE_HOST: ${{ inputs.database-host }}
+        MIGRATION_DATABASE_NAME: ${{ inputs.database-name }}
+        MIGRATION_DATABASE_USER: ${{ inputs.database-user }}
+        MIGRATION_DATABASE_PORT: ${{ inputs.database-port }}
+        MIGRATION_CONFIGURATION: ${{ inputs.configuration }}
+        MIGRATION_PROCESSOR: ${{ inputs.processor }}
+      run: uv run --script "$GITHUB_ACTION_PATH/migrate.py" migrate
+    - name: Restore caller role
+      if: ${{ always() }}
+      uses: aws-actions/configure-aws-credentials@v6.3.2
+      with:
+        role-to-assume: ${{ inputs.restore-role-arn }}
+        aws-region: ${{ inputs.aws-region }}
+        allowed-account-ids: ${{ inputs.allowed-account-ids }}
+        role-duration-seconds: 3600
+        role-session-name: fluent-restore-${{ github.run_id }}
+        unset-current-credentials: true

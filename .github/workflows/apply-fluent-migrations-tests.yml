@@ -1,0 +1,74 @@
+name: Apply FluentMigrator migrations tests
+
+on:
+  pull_request:
+    paths:
+      - 'actions/apply-fluent-migrations/**'
+      - '.github/workflows/apply-fluent-migrations-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'actions/apply-fluent-migrations/**'
+      - '.github/workflows/apply-fluent-migrations-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
+      - name: Run migration tests
+        run: uv run --no-project python -m unittest discover -s actions/apply-fluent-migrations/tests -v
+
+  composite-smoke:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        failure: ['', 'migration', 'tunnel', 'assume', 'prepare']
+    env:
+      TEST_FAILURE: ${{ matrix.failure }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
+      - name: Prepare stub tools and credential boundary
+        run: uv run --no-project python actions/apply-fluent-migrations/tests/smoke.py prepare
+      # Keep the real composite steps and input expressions; replace only the
+      # external credential action because this fixture has no OIDC trust.
+      - name: Run composite with stub tools
+        id: migrate
+        continue-on-error: true
+        uses: ./.migration-smoke
+        with:
+          project: ${{ env.SMOKE_PROJECT }}
+          configuration: Debug
+          processor: PostgreSQL
+          aws-region: eu-west-1
+          allowed-account-ids: '123456789012'
+          migration-role-arn: arn:aws:iam::123456789012:role/migrate
+          restore-role-arn: arn:aws:iam::123456789012:role/deploy
+          relay-instance-id: i-123abc
+          tunnel-document: database-tunnel
+          database-host: database.example.rds.amazonaws.com
+          database-port: '6432'
+          database-name: smoke-jobs
+          database-user: smoke-user
+      - name: Verify input forwarding, no outputs, restoration, and cleanup
+        if: always()
+        env:
+          SMOKE_OUTCOME: ${{ steps.migrate.outcome }}
+          SMOKE_OUTPUTS: ${{ toJSON(steps.migrate.outputs) }}
+        run: uv run --no-project python actions/apply-fluent-migrations/tests/smoke.py verify
