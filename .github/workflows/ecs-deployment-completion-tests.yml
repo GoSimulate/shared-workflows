@@ -1,0 +1,88 @@
+name: ECS deployment completion tests
+
+on:
+  pull_request:
+    paths:
+      - 'actions/wait-for-ecs-deployment-to-complete/**'
+      - '.github/workflows/ecs-deployment-completion-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'actions/wait-for-ecs-deployment-to-complete/**'
+      - '.github/workflows/ecs-deployment-completion-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
+      - name: Test deployment completion with a stub AWS CLI and controlled time
+        run: uv run --no-project python -m unittest discover -s actions/wait-for-ecs-deployment-to-complete/tests -v
+
+  composite-smoke:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - status: SUCCESSFUL
+            accepted: SUCCESSFUL
+            expected: success
+          - status: ROLLBACK_SUCCESSFUL
+            accepted: SUCCESSFUL
+            expected: failure
+          - status: ROLLBACK_FAILED
+            accepted: SUCCESSFUL
+            expected: failure
+          - status: STOPPED
+            accepted: SUCCESSFUL
+            expected: failure
+          - status: SUCCESSFUL
+            accepted: |
+              SUCCESSFUL
+              ROLLBACK_SUCCESSFUL
+            expected: success
+          - status: ROLLBACK_SUCCESSFUL
+            accepted: |
+              SUCCESSFUL
+              ROLLBACK_SUCCESSFUL
+            expected: success
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare a stub AWS CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/ecs-completion-bin"
+          cp actions/wait-for-ecs-deployment-to-complete/tests/aws_fixture.py "$RUNNER_TEMP/ecs-completion-bin/aws"
+          chmod +x "$RUNNER_TEMP/ecs-completion-bin/aws"
+          echo "$RUNNER_TEMP/ecs-completion-bin" >> "$GITHUB_PATH"
+      - name: Wait for a terminal status through the composite action
+        id: deployment
+        continue-on-error: true
+        uses: ./actions/wait-for-ecs-deployment-to-complete
+        with:
+          deployment-arn: arn:aws:ecs:eu-west-1:123456789012:service-deployment/cluster/service/${{ matrix.status }}
+          aws-region: eu-west-1
+          timeout-seconds: '10'
+          successful-statuses: ${{ matrix.accepted }}
+      - name: Verify public output after accepted or rejected terminal status
+        if: ${{ always() }}
+        env:
+          ACTUAL_OUTCOME: ${{ steps.deployment.outputs.outcome }}
+          ACTUAL_RESULT: ${{ steps.deployment.outcome }}
+          EXPECTED_OUTCOME: ${{ matrix.status }}
+          EXPECTED_RESULT: ${{ matrix.expected }}
+        run: |
+          [[ "$ACTUAL_OUTCOME" == "$EXPECTED_OUTCOME" ]]
+          [[ "$ACTUAL_RESULT" == "$EXPECTED_RESULT" ]]
