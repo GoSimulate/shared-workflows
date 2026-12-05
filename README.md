@@ -506,6 +506,39 @@ Requires AWS CLI credentials with `ecs:ListServiceDeployments` and `ecs:Describe
     baseline-task-definition: ${{ steps.baseline.outputs.task-definition }}
 ```
 
+## Wait for an ECS deployment test pause
+
+Waits for a specific ECS service deployment to pause after shifting test traffic, before the caller validates the green revision and promotes it.
+
+The action polls `describe-service-deployments` for the supplied ARN every ten seconds. It returns `hook-id` only at `POST_TEST_TRAFFIC_SHIFT` with exactly one `PAUSE` hook whose status is `AWAITING_ACTION`.
+
+| Input | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `deployment-arn` | Yes | | Full ECS service deployment ARN to wait for. |
+| `aws-region` | Yes | | AWS region containing the deployment. |
+| `timeout-seconds` | No | `1200` | Positive integer polling timeout in seconds. AWS calls can extend elapsed time, but a response after the deadline cannot succeed. |
+
+| Output | Meaning |
+| --- | --- |
+| `hook-id` | ID of the single pause hook awaiting action after the test traffic shift. |
+
+The action fails if the deployment reaches `SUCCESSFUL`, `ROLLBACK_SUCCESSFUL`, `ROLLBACK_FAILED`, or `STOPPED` before the pause. Timeout, multiple matching hooks, AWS errors, malformed responses, and responses that do not contain exactly the requested deployment also fail. Failures do not write a hook ID.
+
+The caller provides the AWS CLI and credentials with `ecs:DescribeServiceDeployments` access. The action only reads ECS state. It does not read caller state files, validate the application, or continue the deployment. Keep the active-candidate condition and subsequent validation and promotion in the caller.
+
+```yaml
+- uses: GoSimulate/shared-workflows/actions/wait-for-ecs-deployment-test-pause@main
+  id: green
+  if: steps.candidate.outputs.active == 'true'
+  timeout-minutes: 22
+  with:
+    deployment-arn: ${{ steps.candidate.outputs.deployment-arn }}
+    aws-region: eu-west-1
+# Validate the green revision before using steps.green.outputs.hook-id to promote it.
+```
+
+The tests use a stub AWS CLI and a controlled clock. The hosted smoke invokes the composite action and checks its inputs and public output. These checks do not prove live ECS behaviour or IAM permissions.
+
 ## Apply FluentMigrator migrations
 
 Builds a FluentMigrator project and applies its migrations to PostgreSQL with RDS IAM authentication through an SSM relay. This keeps migration preparation, temporary database access, cleanup, and role restoration in one action. The action has no outputs.
