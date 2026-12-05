@@ -1,0 +1,42 @@
+name: Request ECS deployment rollback
+description: Resolve an ECS service deployment and request rollback without waiting for completion.
+inputs:
+  deployment-arn:
+    description: Known candidate service deployment ARN. If empty, discover deployments absent from the baseline.
+    default: ''
+  cluster:
+    description: ECS cluster name or ARN.
+    required: true
+  service:
+    description: ECS service name or ARN.
+    required: true
+  aws-region:
+    description: AWS region containing the service.
+    required: true
+  baseline-deployment-arns:
+    description: Newline-separated existing service deployment ARNs captured before the update. May be empty.
+    default: ''
+  discovery-timeout-seconds:
+    description: Positive integer seconds to poll for a deployment when deployment-arn is empty.
+    default: '180'
+outputs:
+  deployment-arn:
+    description: Resolved deployment ARN, or empty when no new deployment appears before the discovery timeout.
+    value: ${{ steps.rollback.outputs.deployment-arn }}
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v10.3.0
+      with:
+        enable-cache: true
+    - name: Request rollback of the ECS deployment
+      id: rollback
+      shell: bash
+      env:
+        ECS_ROLLBACK_DEPLOYMENT_ARN: ${{ inputs.deployment-arn }}
+        ECS_ROLLBACK_CLUSTER: ${{ inputs.cluster }}
+        ECS_ROLLBACK_SERVICE: ${{ inputs.service }}
+        ECS_ROLLBACK_AWS_REGION: ${{ inputs.aws-region }}
+        ECS_ROLLBACK_BASELINE_DEPLOYMENT_ARNS: ${{ inputs.baseline-deployment-arns }}
+        ECS_ROLLBACK_DISCOVERY_TIMEOUT_SECONDS: ${{ inputs.discovery-timeout-seconds }}
+      run: uv run --script "$GITHUB_ACTION_PATH/request_rollback.py"
