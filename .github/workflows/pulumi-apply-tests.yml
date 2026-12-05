@@ -39,7 +39,17 @@ jobs:
           echo "PULUMI_HOME=$PULUMI_HOME" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/pulumi-apply-backend" "$RUNNER_TEMP/pulumi-apply-project"
           cd "$RUNNER_TEMP/pulumi-apply-project"
-          printf 'name: apply-test\nruntime: yaml\n' > Pulumi.yaml
+          cat > Pulumi.yaml <<'YAML'
+          name: apply-test
+          runtime: yaml
+          outputs:
+            endpoint: https://example.invalid
+            metadata:
+              count: 2
+              message: "first\nsecond\n"
+            secret:
+              fn::secret: smoke-secret
+          YAML
           pulumi login "file://$RUNNER_TEMP/pulumi-apply-backend" --non-interactive
           pulumi stack init smoke --non-interactive
       - name: Apply local stack
@@ -62,7 +72,16 @@ jobs:
           SECOND_CHANGES: ${{ steps.second.outputs.changes }}
           SECOND_APPLIED: ${{ steps.second.outputs.applied }}
           DIGEST: ${{ steps.first.outputs.digest-path }}
+          FIRST_STACK_OUTPUTS: ${{ steps.first.outputs.stack-outputs }}
+          SECOND_STACK_OUTPUTS: ${{ steps.second.outputs.stack-outputs }}
+          ENDPOINT: ${{ fromJSON(steps.first.outputs.stack-outputs).endpoint }}
         run: |
           [[ "$FIRST_CHANGES" == true && "$FIRST_APPLIED" == true ]]
           [[ "$SECOND_CHANGES" == false && "$SECOND_APPLIED" == false ]]
           jq -e 'any(.steps[]; .op == "create")' "$DIGEST"
+          [[ "$ENDPOINT" == https://example.invalid ]]
+          jq -n -e --argjson first "$FIRST_STACK_OUTPUTS" --argjson second "$SECOND_STACK_OUTPUTS" '
+            $first == $second and
+            $first.endpoint == "https://example.invalid" and
+            $first.metadata == {count: 2, message: "first\nsecond\n"} and
+            $first.secret == "[secret]"'

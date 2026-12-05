@@ -57,13 +57,20 @@ def run(stack: str, mode: str, targets: list[str]) -> int:
         return result.returncode
     changes = has_changes(json.loads(digest_path.read_text(encoding="utf-8")))
     output("changes", str(changes).lower())
-    if not changes:
+    if changes:
+        subprocess.run([
+            "pulumi", "up", *common, "--yes", "--skip-preview", "--refresh=false", "--suppress-outputs",
+        ], check=True)
+        output("applied", "true")
+    else:
         print("No resource changes; skipping apply.")
-        return 0
-    subprocess.run([
-        "pulumi", "up", *common, "--yes", "--skip-preview", "--refresh=false", "--suppress-outputs",
-    ], check=True)
-    output("applied", "true")
+    result = subprocess.run([
+        "pulumi", "stack", "output", *common, "--json",
+    ], stdout=subprocess.PIPE, text=True, check=True)
+    stack_outputs = json.loads(result.stdout)
+    if not isinstance(stack_outputs, dict):
+        raise ValueError("Stack outputs must be a JSON object.")
+    output("stack-outputs", json.dumps(stack_outputs, separators=(",", ":")))
     return 0
 
 

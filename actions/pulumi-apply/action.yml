@@ -20,6 +20,9 @@ outputs:
   applied:
     description: Whether the update completed successfully.
     value: ${{ steps.apply.outputs.applied }}
+  stack-outputs:
+    description: Stack outputs as JSON after a successful update or unchanged preview, with secrets redacted.
+    value: ${{ steps.apply.outputs.stack-outputs }}
   digest-path:
     description: Path to the captured preview JSON.
     value: ${{ steps.apply.outputs.digest-path }}

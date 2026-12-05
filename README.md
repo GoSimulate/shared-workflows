@@ -326,6 +326,17 @@ For targeted refresh, pass each URN on its own line:
 
 The `changes` output records whether preview found changes. The `applied` output is `true` only after a successful update, and `false` when the update is skipped or fails. `digest-path` points to captured preview stdout, which can be empty on failure and can contain resource inputs. Treat it as deployment data rather than publishing it indiscriminately.
 
+`stack-outputs` contains the stack outputs as JSON after a successful update or when preview finds no changes. Pulumi's normal secret redaction remains enabled. Read individual values with `fromJSON`:
+
+```yaml
+- name: Use the deployed endpoint
+  env:
+    ENDPOINT: ${{ fromJSON(steps.apply.outputs.stack-outputs).endpoint }}
+  run: curl --fail "$ENDPOINT/health"
+```
+
+Stack-output retrieval or malformed JSON fails the action. `stack-outputs` is not published after a failed refresh, preview, update, or output query. The `applied` output still records whether the update itself completed successfully.
+
 Refresh or preview failure prevents apply. Malformed preview JSON also fails the action. This action does not save or enforce an update plan; apply evaluates the program again. Target selection limits refresh only, not preview or apply.
 
 ## Pulumi configuration refresh
