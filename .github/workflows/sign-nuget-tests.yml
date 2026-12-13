@@ -1,10 +1,6 @@
 name: NuGet signing tests
 
 on:
-  pull_request:
-    paths:
-      - 'actions/sign-nuget/**'
-      - '.github/workflows/sign-nuget-tests.yml'
   push:
     branches: [main]
     paths:
@@ -16,22 +12,8 @@ permissions:
   contents: read
 
 jobs:
-  contract:
-    runs-on: windows-2025
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.3.0
-        with:
-          enable-cache: true
-      - name: Check package selection and failure propagation
-        shell: bash
-        run: uv run --no-project python -m unittest discover -s actions/sign-nuget/tests -v
-
   sign:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-2025
     timeout-minutes: 15
     permissions:

@@ -62,8 +62,8 @@ Publish the resulting files after this action succeeds. NuGet.org certificate
 registration is separate from signing; registering a rotating certificate can
 require repeated registration for later releases.
 
-The test workflow runs package-selection and failure-propagation checks on PRs.
-On `main` pushes and manual dispatches on `main`, the integration job
+The test workflow runs the Azure integration test on `main` pushes and manual
+dispatches on `main`. The integration job
 uses `AZURE_SIGNING_TEST_CLIENT_ID`, `AZURE_TENANT_ID`, and
 `AZURE_SUBSCRIPTION_ID` variables to sign two dummy packages through Azure.
 It verifies package signatures with `dotnet nuget verify --all`, checks DLL
