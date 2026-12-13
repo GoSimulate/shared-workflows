@@ -78,6 +78,17 @@ primary package signs successfully.
 
 ## Set up NuGet signing
 
+`actions/sign-nuget-assemblies` accepts the same inputs as `sign-nuget` and
+signs only DLLs and executables inside `.nupkg` files. It preserves all other
+payloads and leaves companion `.snupkg` files unchanged. Input archives must
+not have an existing author signature.
+
+Use this action before publishing to NuGet.org when relying on NuGet.org's
+repository signature. It requires the same Windows runner and Azure login,
+and does not require registering GoSim's rotating certificate with NuGet.org.
+The real Azure integration workflow verifies the embedded DLL signatures,
+unchanged payloads and symbols, and absence of package author signatures.
+
 `actions/setup-nuget-signing` installs the same signer as `sign-nuget` and
 returns a JSON argument list in its `command` output. Pass that output to
 PackageCascade's optional `sign-command` input. The action accepts `endpoint`,

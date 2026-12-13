@@ -1,0 +1,31 @@
+name: Sign assemblies in NuGet packages
+description: Sign and timestamp embedded DLLs and executables, leaving NuGet archives without author signatures.
+
+inputs:
+  packages-directory:
+    description: Directory containing the .nupkg files to process, including subdirectories.
+    required: true
+  endpoint:
+    description: Azure Artifact Signing endpoint.
+    required: true
+  signing-account-name:
+    description: Azure Artifact Signing account name.
+    required: true
+  certificate-profile-name:
+    description: Certificate profile used to sign the assemblies.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v10.3.0
+      with:
+        enable-cache: true
+    - name: Sign embedded assemblies
+      shell: bash
+      env:
+        SIGN_NUGET_DIRECTORY: ${{ inputs.packages-directory }}
+        SIGN_NUGET_ENDPOINT: ${{ inputs.endpoint }}
+        SIGN_NUGET_ACCOUNT: ${{ inputs.signing-account-name }}
+        SIGN_NUGET_PROFILE: ${{ inputs.certificate-profile-name }}
+      run: uv run --script "$GITHUB_ACTION_PATH/../sign-nuget/sign_assemblies.py"

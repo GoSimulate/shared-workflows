@@ -42,7 +42,9 @@ def main() -> None:
             symbols[str(package)] = {
                 name: hashlib.sha256(archive.read(name)).hexdigest() for name in archive.namelist()
             }
-    (fixture / "before.json").write_text(json.dumps({"payloads": payloads, "symbols": symbols}), encoding="utf-8")
+    symbol_hashes = {path: hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in symbols}
+    (fixture / "before.json").write_text(
+        json.dumps({"payloads": payloads, "symbols": symbols, "symbol_hashes": symbol_hashes}), encoding="utf-8")
     shutil.copyfile(next(iter(payloads)), fixture / "unsigned.nupkg")
     (fixture / "result.json").write_text(json.dumps({"PackagePaths": list(payloads)}), encoding="utf-8")
     (fixture.parent / "sign-nuget-local-feed").mkdir()
