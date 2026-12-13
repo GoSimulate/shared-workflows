@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import zipfile
 
@@ -18,11 +19,11 @@ def main() -> None:
         "dotnet", "new", "classlib", "--name", "SigningFixture", "--framework", "net10.0",
         "--output", str(project), "--no-restore",
     ], check=True)
-    for version in ("1.0.0", "1.0.1"):
+    for version in ("1.0.0", "1.0.1", "1.0.2"):
         subprocess.run([
             "dotnet", "pack", str(project / "SigningFixture.csproj"), "-c", "Release",
             "-o", str(fixture / "packages" / f"version {version}"), f"-p:Version={version}",
-            "--include-symbols", "-p:SymbolPackageFormat=snupkg",
+            *(["--include-symbols", "-p:SymbolPackageFormat=snupkg"] if version != "1.0.2" else []),
         ], check=True)
 
     payloads: dict[str, dict[str, str]] = {}
@@ -42,6 +43,7 @@ def main() -> None:
                 name: hashlib.sha256(archive.read(name)).hexdigest() for name in archive.namelist()
             }
     (fixture / "before.json").write_text(json.dumps({"payloads": payloads, "symbols": symbols}), encoding="utf-8")
+    shutil.copyfile(next(iter(payloads)), fixture / "unsigned.nupkg")
     (fixture / "result.json").write_text(json.dumps({"PackagePaths": list(payloads)}), encoding="utf-8")
     (fixture.parent / "sign-nuget-local-feed").mkdir()
 

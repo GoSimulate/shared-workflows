@@ -37,8 +37,8 @@ def verify_dll(content: bytes) -> None:
 def main() -> None:
     fixture = Path(os.environ["RUNNER_TEMP"]) / "sign-nuget-fixture"
     before = json.loads((fixture / "before.json").read_text(encoding="utf-8"))
-    if len(before["payloads"]) != 2:
-        raise AssertionError("Expected two package fixtures.")
+    if len(before["payloads"]) != 3:
+        raise AssertionError("Expected three package fixtures, including one without symbols.")
 
     for path, entries in before["payloads"].items():
         subprocess.run(["dotnet", "nuget", "verify", path, "--all"], check=True)
