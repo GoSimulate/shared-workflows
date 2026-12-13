@@ -12,6 +12,28 @@ import tempfile
 SIGN_VERSION = "0.9.1-beta.26608.1"
 
 
+def install_sign_tool(directory: Path) -> Path:
+    subprocess.run([
+        "dotnet", "tool", "install", "sign", "--version", SIGN_VERSION,
+        "--tool-path", str(directory), "--allow-roll-forward",
+    ], check=True)
+    return directory / "sign.exe"
+
+
+def signing_command(tool: Path, endpoint: str, account: str, profile: str) -> list[str]:
+    return [
+        str(tool), "code", "artifact-signing",
+        "--artifact-signing-endpoint", endpoint,
+        "--artifact-signing-account", account,
+        "--artifact-signing-certificate-profile", profile,
+        "--azure-credential-type", "azure-cli",
+        "--recurse-containers", "true",
+        "--file-digest", "SHA256",
+        "--timestamp-url", "http://timestamp.acs.microsoft.com",
+        "--timestamp-digest", "SHA256",
+    ]
+
+
 def sign_packages(directory: Path, endpoint: str, account: str, profile: str) -> None:
     if any(not value.strip() for value in (str(directory), endpoint, account, profile)):
         raise ValueError("Supply the packages directory, endpoint, signing account and certificate profile.")
@@ -23,23 +45,10 @@ def sign_packages(directory: Path, endpoint: str, account: str, profile: str) ->
         raise ValueError("No .nupkg files found to sign.")
 
     with tempfile.TemporaryDirectory(prefix="sign-nuget-", dir=os.environ.get("RUNNER_TEMP")) as tool_directory:
-        subprocess.run([
-            "dotnet", "tool", "install", "sign", "--version", SIGN_VERSION,
-            "--tool-path", tool_directory, "--allow-roll-forward",
-        ], check=True)
-        tool = str(Path(tool_directory) / "sign.exe")
+        tool = install_sign_tool(Path(tool_directory))
+        command = signing_command(tool, endpoint, account, profile)
         for package in packages:
-            subprocess.run([
-                tool, "code", "artifact-signing",
-                "--artifact-signing-endpoint", endpoint,
-                "--artifact-signing-account", account,
-                "--artifact-signing-certificate-profile", profile,
-                "--azure-credential-type", "azure-cli",
-                "--recurse-containers", "true",
-                "--file-digest", "SHA256",
-                "--timestamp-url", "http://timestamp.acs.microsoft.com",
-                "--timestamp-digest", "SHA256", str(package),
-            ], check=True)
+            subprocess.run([*command, str(package)], check=True)
             subprocess.run(["dotnet", "nuget", "verify", str(package), "--all"], check=True)
 
 

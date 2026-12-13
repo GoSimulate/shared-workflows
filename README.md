@@ -70,7 +70,35 @@ It verifies package signatures with `dotnet nuget verify --all`, checks DLL
 signatures and timestamps through a small PowerShell call to
 `Get-AuthenticodeSignature`, checks that non-DLL
 entries and symbol packages are unchanged, and rejects a tampered copy. The
-test does not publish packages to a feed.
+command variant publishes only to a temporary local feed.
+
+## Set up NuGet signing
+
+`actions/setup-nuget-signing` installs the same signer as `sign-nuget` and
+returns a JSON argument list in its `command` output. Pass that output to
+PackageCascade's optional `sign-command` input. The action accepts `endpoint`,
+`signing-account-name`, and `certificate-profile-name`, and requires a Windows
+runner, .NET SDK 10 or later, and an existing `azure/login` session.
+
+The command signs embedded files before the package and timestamps signatures.
+PackageCascade verifies every signed package before publishing. The installed
+tool stays in the runner's temporary directory for the rest of the job.
+
+```yaml
+- uses: GoSimulate/shared-workflows/actions/setup-nuget-signing@main
+  id: signer
+  with:
+    endpoint: https://neu.codesigning.azure.net/
+    signing-account-name: gosimulate
+    certificate-profile-name: public-trust
+- uses: GoSimulate/PackageCascade/.github/actions/publish@main
+  with:
+    result-path: ${{ steps.apply.outputs.result-path }}
+    sign-command: ${{ steps.signer.outputs.command }}
+    feeds: |
+      - source: https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json
+        api-key: ${{ github.token }}
+```
 
 ## Bot comment
 
