@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-from sign_packages import install_sign_tool, signing_command
+from sign_packages import install_sign_tool
 
 
 def main() -> int:
@@ -24,7 +24,9 @@ def main() -> int:
         if any(not value.strip() for value in (endpoint, account, profile)):
             raise ValueError("Supply the signing endpoint, account and certificate profile.")
         directory = Path(tempfile.mkdtemp(prefix="nuget-signer-", dir=os.environ["RUNNER_TEMP"]))
-        command = signing_command(install_sign_tool(directory), endpoint, account, profile)
+        tool = install_sign_tool(directory)
+        command = [sys.executable, str(Path(__file__).with_name("sign_package.py")),
+                   str(tool), endpoint, account, profile]
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
             output.write(f"command={json.dumps(command)}\n")
     except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:

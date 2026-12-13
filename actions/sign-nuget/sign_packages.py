@@ -12,6 +12,16 @@ import tempfile
 SIGN_VERSION = "0.9.1-beta.26608.1"
 
 
+def sign_package(command: list[str], package: Path) -> None:
+    archives = [package]
+    symbols = package.with_suffix(".snupkg")
+    if package.suffix.lower() == ".nupkg" and symbols.is_file():
+        archives.append(symbols)
+    for archive in archives:
+        subprocess.run([*command, str(archive)], check=True)
+        subprocess.run(["dotnet", "nuget", "verify", str(archive), "--all"], check=True)
+
+
 def install_sign_tool(directory: Path) -> Path:
     subprocess.run([
         "dotnet", "tool", "install", "sign", "--version", SIGN_VERSION,
@@ -48,8 +58,7 @@ def sign_packages(directory: Path, endpoint: str, account: str, profile: str) ->
         tool = install_sign_tool(Path(tool_directory))
         command = signing_command(tool, endpoint, account, profile)
         for package in packages:
-            subprocess.run([*command, str(package)], check=True)
-            subprocess.run(["dotnet", "nuget", "verify", str(package), "--all"], check=True)
+            sign_package(command, package)
 
 
 def main() -> int:

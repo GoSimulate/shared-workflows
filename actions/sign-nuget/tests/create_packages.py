@@ -35,10 +35,12 @@ def main() -> None:
             payloads[str(package)] = {
                 name: hashlib.sha256(archive.read(name)).hexdigest() for name in archive.namelist()
             }
-    symbols = {
-        str(package): hashlib.sha256(package.read_bytes()).hexdigest()
-        for package in (fixture / "packages").rglob("*.snupkg")
-    }
+    symbols: dict[str, dict[str, str]] = {}
+    for package in (fixture / "packages").rglob("*.snupkg"):
+        with zipfile.ZipFile(package) as archive:
+            symbols[str(package)] = {
+                name: hashlib.sha256(archive.read(name)).hexdigest() for name in archive.namelist()
+            }
     (fixture / "before.json").write_text(json.dumps({"payloads": payloads, "symbols": symbols}), encoding="utf-8")
     (fixture / "result.json").write_text(json.dumps({"PackagePaths": list(payloads)}), encoding="utf-8")
     (fixture.parent / "sign-nuget-local-feed").mkdir()
