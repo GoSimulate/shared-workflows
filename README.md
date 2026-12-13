@@ -4,11 +4,73 @@ Composite GitHub Actions for GoSimulate CI and CD. Call an action with
 `GoSimulate/shared-workflows/actions/<name>@main`.
 
 The calling workflow controls triggers, job permissions, runners, and job
-dependencies. The examples below use Linux runners. Secret scanning requires
-Docker and runs its scan directly in Bash. Python actions call
-`astral-sh/setup-uv` with caching enabled before running their scripts. Test
-workflows also enable uv caching. Callers do not need a separate uv installation
-step.
+dependencies. NuGet signing requires a Windows runner; the other examples use
+Linux runners. Secret scanning requires Docker and runs its scan directly in
+Bash. Python actions call `astral-sh/setup-uv` with caching enabled before
+running their scripts. Test workflows also enable uv caching. Callers do not
+need a separate uv installation step.
+
+## Sign NuGet packages
+
+`actions/sign-nuget` signs `.nupkg` files recursively in the supplied directory
+using Azure Artifact Signing. It signs DLLs and other supported files inside
+each package before signing the package itself, adds RFC 3161 timestamps, then
+runs `dotnet nuget verify --all` on each package. Empty selections, signing
+failures, and verification failures fail the action. It changes packages in
+place and excludes `.snupkg` symbol packages.
+
+The caller supplies a Windows runner with .NET SDK 10 or later and authenticates
+with `azure/login`. The Azure identity needs the **Artifact Signing Certificate
+Profile Signer** role on the certificate profile. The action uses Azure CLI
+credentials and uses uv/Python to install a pinned version of the .NET Sign CLI
+in a temporary directory, sign packages, and verify them. It removes the tool
+directory on success or failure.
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `packages-directory` | Required | Directory containing `.nupkg` files, including subdirectories. |
+| `endpoint` | Required | Azure Artifact Signing service endpoint. |
+| `signing-account-name` | Required | Signing account name. |
+| `certificate-profile-name` | Required | Certificate profile name. |
+
+```yaml
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  sign:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      # Download the packages produced by the build job here.
+      - uses: azure/login@v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: GoSimulate/shared-workflows/actions/sign-nuget@main
+        with:
+          packages-directory: artifacts/packages
+          endpoint: https://neu.codesigning.azure.net/
+          signing-account-name: gosimulate
+          certificate-profile-name: public-trust
+```
+
+Publish the resulting files after this action succeeds. NuGet.org certificate
+registration is separate from signing; registering a rotating certificate can
+require repeated registration for later releases.
+
+The test workflow runs the Azure integration test on `main` pushes and manual
+dispatches on `main`. The integration job
+uses `AZURE_SIGNING_TEST_CLIENT_ID`, `AZURE_TENANT_ID`, and
+`AZURE_SUBSCRIPTION_ID` variables to sign two dummy packages through Azure.
+It verifies package signatures with `dotnet nuget verify --all`, checks DLL
+signatures and timestamps through a small PowerShell call to
+`Get-AuthenticodeSignature`, checks that non-DLL
+entries and symbol packages are unchanged, and rejects a tampered copy. The
+test does not publish packages to a feed.
 
 ## Bot comment
 

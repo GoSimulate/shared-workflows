@@ -1,0 +1,50 @@
+name: NuGet signing tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'actions/sign-nuget/**'
+      - '.github/workflows/sign-nuget-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
+      - name: Create unsigned dummy packages
+        shell: bash
+        run: uv run --script actions/sign-nuget/tests/create_packages.py
+      - name: Log in to Azure
+        uses: azure/login@v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_SIGNING_TEST_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign the dummy packages
+        uses: ./actions/sign-nuget
+        with:
+          packages-directory: ${{ runner.temp }}/sign-nuget-fixture/packages
+          endpoint: https://neu.codesigning.azure.net/
+          signing-account-name: gosimulate
+          certificate-profile-name: public-trust
+      - name: Verify package and DLL signatures and tamper detection
+        shell: bash
+        run: uv run --script actions/sign-nuget/tests/verify_packages.py
