@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'actions/sign-nuget/**'
+      - 'actions/setup-nuget-signing/**'
       - '.github/workflows/sign-nuget-tests.yml'
   workflow_dispatch:
 
@@ -15,6 +16,10 @@ jobs:
   sign:
     if: github.ref == 'refs/heads/main'
     runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        signer: [action, command]
     timeout-minutes: 15
     permissions:
       contents: read
@@ -39,12 +44,44 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Sign the dummy packages
+        if: matrix.signer == 'action'
         uses: ./actions/sign-nuget
         with:
           packages-directory: ${{ runner.temp }}/sign-nuget-fixture/packages
           endpoint: https://neu.codesigning.azure.net/
           signing-account-name: gosimulate
           certificate-profile-name: public-trust
+      - name: Prepare the signing command
+        if: matrix.signer == 'command'
+        id: signer
+        uses: ./actions/setup-nuget-signing
+        with:
+          endpoint: https://neu.codesigning.azure.net/
+          signing-account-name: gosimulate
+          certificate-profile-name: public-trust
+      - name: Sign and publish the dummy packages to a local feed
+        if: matrix.signer == 'command'
+        uses: GoSimulate/PackageCascade/.github/actions/publish@main
+        with:
+          result-path: ${{ runner.temp }}/sign-nuget-fixture/result.json
+          sign-command: ${{ steps.signer.outputs.command }}
+          feeds: |
+            - source: '${{ runner.temp }}/sign-nuget-local-feed'
+      - name: Verify the local feed contains the signed packages
+        if: matrix.signer == 'command'
+        shell: bash
+        run: |
+          uv run --no-project python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          root = Path(os.environ['RUNNER_TEMP'])
+          result = json.loads((root / 'sign-nuget-fixture/result.json').read_text())
+          expected = sorted(Path(path).read_bytes() for path in result['PackagePaths'])
+          published = sorted(path.read_bytes() for path in (root / 'sign-nuget-local-feed').rglob('*.nupkg'))
+          assert expected == published
+          PY
       - name: Verify package and DLL signatures and tamper detection
         shell: bash
         run: uv run --script actions/sign-nuget/tests/verify_packages.py

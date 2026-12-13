@@ -1,0 +1,33 @@
+name: Set up NuGet signing
+description: Install Sign CLI and return an Azure signing command for PackageCascade publication.
+
+inputs:
+  endpoint:
+    description: Azure Artifact Signing endpoint.
+    required: true
+  signing-account-name:
+    description: Azure Artifact Signing account name.
+    required: true
+  certificate-profile-name:
+    description: Certificate profile used to sign the packages.
+    required: true
+
+outputs:
+  command:
+    description: JSON argument list for PackageCascade's sign-command input.
+    value: ${{ steps.setup.outputs.command }}
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v10.3.0
+      with:
+        enable-cache: true
+    - name: Prepare the signing command
+      id: setup
+      shell: bash
+      env:
+        SIGN_NUGET_ENDPOINT: ${{ inputs.endpoint }}
+        SIGN_NUGET_ACCOUNT: ${{ inputs.signing-account-name }}
+        SIGN_NUGET_PROFILE: ${{ inputs.certificate-profile-name }}
+      run: uv run --script "$GITHUB_ACTION_PATH/../sign-nuget/setup_signing.py"

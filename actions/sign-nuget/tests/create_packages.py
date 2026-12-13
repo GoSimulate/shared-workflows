@@ -40,6 +40,8 @@ def main() -> None:
         for package in (fixture / "packages").rglob("*.snupkg")
     }
     (fixture / "before.json").write_text(json.dumps({"payloads": payloads, "symbols": symbols}), encoding="utf-8")
+    (fixture / "result.json").write_text(json.dumps({"PackagePaths": list(payloads)}), encoding="utf-8")
+    (fixture.parent / "sign-nuget-local-feed").mkdir()
 
 
 if __name__ == "__main__":
