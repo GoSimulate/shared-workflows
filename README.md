@@ -17,7 +17,7 @@ using Azure Artifact Signing. It signs DLLs and other supported files inside
 each package before signing the package itself, adds RFC 3161 timestamps, then
 runs `dotnet nuget verify --all` on each package. Empty selections, signing
 failures, and verification failures fail the action. It changes packages in
-place and excludes `.snupkg` symbol packages.
+place and signs companion `.snupkg` symbol packages without changing their PDBs.
 
 The caller supplies a Windows runner with .NET SDK 10 or later and authenticates
 with `azure/login`. The Azure identity needs the **Artifact Signing Certificate
@@ -69,7 +69,8 @@ uses `AZURE_SIGNING_TEST_CLIENT_ID`, `AZURE_TENANT_ID`, and
 It verifies package signatures with `dotnet nuget verify --all`, checks DLL
 signatures and timestamps through a small PowerShell call to
 `Get-AuthenticodeSignature`, checks that non-DLL
-entries and symbol packages are unchanged, and rejects a tampered copy. The
+entries are unchanged, verifies signed symbol packages without changing their
+PDB payloads, and rejects a tampered copy. The
 command variant publishes only to a temporary local feed.
 
 ## Set up NuGet signing
@@ -81,6 +82,7 @@ PackageCascade's optional `sign-command` input. The action accepts `endpoint`,
 runner, .NET SDK 10 or later, and an existing `azure/login` session.
 
 The command signs embedded files before the package and timestamps signatures.
+Both signing actions also sign and verify each package's companion `.snupkg`.
 PackageCascade verifies every signed package before publishing. The installed
 tool stays in the runner's temporary directory for the rest of the job.
 

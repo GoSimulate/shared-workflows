@@ -59,9 +59,16 @@ def main() -> None:
             if signed_dlls == 0:
                 raise AssertionError("The package fixture contains no signed DLLs.")
 
-    for path, original_hash in before["symbols"].items():
-        if hashlib.sha256(Path(path).read_bytes()).hexdigest() != original_hash:
-            raise AssertionError(f"The action changed a symbol package: {path}")
+    if len(before["symbols"]) != 2:
+        raise AssertionError("Expected two symbol package fixtures.")
+    for path, entries in before["symbols"].items():
+        subprocess.run(["dotnet", "nuget", "verify", path, "--all"], check=True)
+        with zipfile.ZipFile(path) as archive:
+            if set(archive.namelist()) != set(entries) | {".signature.p7s"}:
+                raise AssertionError("Signing changed symbol package entries beyond adding a signature.")
+            for name, original_hash in entries.items():
+                if hashlib.sha256(archive.read(name)).hexdigest() != original_hash:
+                    raise AssertionError(f"Signing changed a symbol package payload: {name}")
 
     tampered = fixture / "tampered.nupkg"
     shutil.copyfile(next(iter(before["payloads"])), tampered)
@@ -72,7 +79,7 @@ def main() -> None:
     print(verification.stdout)
     if verification.returncode == 0 or "NU3008" not in verification.stdout:
         raise AssertionError("Expected tampered-package rejection with NU3008.")
-    print("PASS: package and DLL signatures verify, non-DLL payloads and symbols are unchanged, "
+    print("PASS: package, symbol package, and DLL signatures verify, payloads are unchanged, "
           "and tampering is rejected.")
 
 
