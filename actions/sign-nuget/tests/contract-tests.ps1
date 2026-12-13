@@ -95,3 +95,5 @@ try {
     Remove-Item function:dotnet
     Remove-Item -LiteralPath $fixture -Recurse -Force
 }
+
+$global:LASTEXITCODE = 0

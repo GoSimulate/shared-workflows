@@ -40,3 +40,5 @@ foreach ($package in Get-ChildItem "$fixture/packages" -Recurse -Filter '*.snupk
     $symbols[$package.FullName] = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash
 }
 @{ payloads = $payloads; symbols = $symbols } | ConvertTo-Json -Depth 10 | Set-Content "$fixture/before.json"
+
+$global:LASTEXITCODE = 0

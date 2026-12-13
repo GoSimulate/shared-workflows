@@ -72,3 +72,5 @@ if ($LASTEXITCODE -eq 0 -or $verification -notmatch 'NU3008') {
     throw 'Expected the tampered package to fail signature integrity verification with NU3008.'
 }
 Write-Host 'PASS: package and DLL signatures verify, non-DLL payloads and symbols are unchanged, and tampering is rejected.'
+
+$global:LASTEXITCODE = 0
