@@ -6,9 +6,9 @@ Composite GitHub Actions for GoSimulate CI and CD. Call an action with
 The calling workflow controls triggers, job permissions, runners, and job
 dependencies. NuGet signing requires a Windows runner; the other examples use
 Linux runners. Secret scanning requires Docker and runs its scan directly in
-Bash. Python actions call `astral-sh/setup-uv` with caching enabled before running their scripts. Test
-workflows also enable uv caching. Callers do not need a separate uv installation
-step.
+Bash. Python actions call `astral-sh/setup-uv` with caching enabled before
+running their scripts. Test workflows also enable uv caching. Callers do not
+need a separate uv installation step.
 
 ## Sign NuGet packages
 
@@ -22,8 +22,9 @@ place and excludes `.snupkg` symbol packages.
 The caller supplies a Windows runner with .NET SDK 10 or later and authenticates
 with `azure/login`. The Azure identity needs the **Artifact Signing Certificate
 Profile Signer** role on the certificate profile. The action uses Azure CLI
-credentials and installs a pinned version of the .NET Sign CLI in a temporary
-directory.
+credentials and uses uv/Python to install a pinned version of the .NET Sign CLI
+in a temporary directory, sign packages, and verify them. It removes the tool
+directory on success or failure.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
@@ -66,7 +67,8 @@ On `main` pushes and manual dispatches on `main`, the integration job
 uses `AZURE_SIGNING_TEST_CLIENT_ID`, `AZURE_TENANT_ID`, and
 `AZURE_SUBSCRIPTION_ID` variables to sign two dummy packages through Azure.
 It verifies package signatures with `dotnet nuget verify --all`, checks DLL
-signatures and timestamps with `Get-AuthenticodeSignature`, checks that non-DLL
+signatures and timestamps through a small PowerShell call to
+`Get-AuthenticodeSignature`, checks that non-DLL
 entries and symbol packages are unchanged, and rejects a tampered copy. The
 test does not publish packages to a feed.
 

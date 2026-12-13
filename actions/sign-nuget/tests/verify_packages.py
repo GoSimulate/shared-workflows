@@ -1,0 +1,80 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import zipfile
+
+
+def verify_dll(content: bytes) -> None:
+    with tempfile.TemporaryDirectory(prefix="sign-nuget-dll-") as directory:
+        dll = Path(directory) / "fixture.dll"
+        dll.write_bytes(content)
+        environment = dict(os.environ, SIGN_NUGET_TEST_DLL=str(dll))
+        result = subprocess.run([
+            "pwsh", "-NoProfile", "-NonInteractive", "-Command",
+            "$ErrorActionPreference = 'Stop'; "
+            "$signature = Get-AuthenticodeSignature -LiteralPath $env:SIGN_NUGET_TEST_DLL; "
+            "@{ status = $signature.Status.ToString(); "
+            "timestamped = ($null -ne $signature.TimeStamperCertificate); "
+            "signer = if ($null -ne $signature.SignerCertificate) { "
+            "$signature.SignerCertificate.GetNameInfo('SimpleName', $false) } else { $null } "
+            "} | ConvertTo-Json -Compress",
+        ], env=environment, text=True, capture_output=True, check=True)
+        signature = json.loads(result.stdout)
+        expected = {"status": "Valid", "timestamped": True, "signer": "GoSim Limited"}
+        if signature != expected:
+            raise AssertionError(f"Expected a valid timestamped GoSim DLL signature: {signature}")
+
+
+def main() -> None:
+    fixture = Path(os.environ["RUNNER_TEMP"]) / "sign-nuget-fixture"
+    before = json.loads((fixture / "before.json").read_text(encoding="utf-8"))
+    if len(before["payloads"]) != 2:
+        raise AssertionError("Expected two package fixtures.")
+
+    for path, entries in before["payloads"].items():
+        subprocess.run(["dotnet", "nuget", "verify", path, "--all"], check=True)
+        with zipfile.ZipFile(path) as archive:
+            if set(archive.namelist()) != set(entries) | {".signature.p7s"}:
+                raise AssertionError("Signing changed the package entry set beyond adding a signature.")
+            signed_dlls = 0
+            for name, original_hash in entries.items():
+                content = archive.read(name)
+                current_hash = hashlib.sha256(content).hexdigest()
+                if name.lower().endswith(".dll"):
+                    if current_hash == original_hash:
+                        raise AssertionError(f"Signing did not change the unsigned DLL: {name}")
+                    verify_dll(content)
+                    signed_dlls += 1
+                elif current_hash != original_hash:
+                    raise AssertionError(f"Signing changed a non-DLL package entry: {name}")
+            if signed_dlls == 0:
+                raise AssertionError("The package fixture contains no signed DLLs.")
+
+    for path, original_hash in before["symbols"].items():
+        if hashlib.sha256(Path(path).read_bytes()).hexdigest() != original_hash:
+            raise AssertionError(f"The action changed a symbol package: {path}")
+
+    tampered = fixture / "tampered.nupkg"
+    shutil.copyfile(next(iter(before["payloads"])), tampered)
+    with zipfile.ZipFile(tampered, "a") as archive:
+        archive.writestr("tampered.txt", "This file was added after signing.")
+    verification = subprocess.run(["dotnet", "nuget", "verify", str(tampered), "--all"],
+                                  text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+    print(verification.stdout)
+    if verification.returncode == 0 or "NU3008" not in verification.stdout:
+        raise AssertionError("Expected tampered-package rejection with NU3008.")
+    print("PASS: package and DLL signatures verify, non-DLL payloads and symbols are unchanged, "
+          "and tampering is rejected.")
+
+
+if __name__ == "__main__":
+    main()

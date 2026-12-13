@@ -18,28 +18,14 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Install Sign CLI
-      id: tool
-      shell: pwsh
-      run: |
-        if (-not $IsWindows) { throw 'NuGet signing requires a Windows runner.' }
-        $toolDirectory = Join-Path $env:RUNNER_TEMP "sign-nuget-$([guid]::NewGuid())"
-        dotnet tool install sign --version 0.9.1-beta.26608.1 --tool-path $toolDirectory --allow-roll-forward
-        if ($LASTEXITCODE -ne 0) { throw 'Could not install Sign CLI.' }
-        "directory=$toolDirectory" >> $env:GITHUB_OUTPUT
+    - uses: astral-sh/setup-uv@v10.3.0
+      with:
+        enable-cache: true
     - name: Sign and verify packages
-      shell: pwsh
+      shell: bash
       env:
         SIGN_NUGET_DIRECTORY: ${{ inputs.packages-directory }}
         SIGN_NUGET_ENDPOINT: ${{ inputs.endpoint }}
         SIGN_NUGET_ACCOUNT: ${{ inputs.signing-account-name }}
         SIGN_NUGET_PROFILE: ${{ inputs.certificate-profile-name }}
-        SIGN_NUGET_TOOL: ${{ steps.tool.outputs.directory }}/sign.exe
-      run: |
-        & "$env:GITHUB_ACTION_PATH/sign.ps1" -SignTool $env:SIGN_NUGET_TOOL
-    - name: Remove Sign CLI
-      if: always() && steps.tool.outputs.directory != ''
-      shell: pwsh
-      env:
-        SIGN_NUGET_TOOL_DIRECTORY: ${{ steps.tool.outputs.directory }}
-      run: Remove-Item -LiteralPath $env:SIGN_NUGET_TOOL_DIRECTORY -Recurse -Force
+      run: uv run --script "$GITHUB_ACTION_PATH/sign_packages.py"
