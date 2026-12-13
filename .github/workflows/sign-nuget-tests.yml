@@ -85,3 +85,9 @@ jobs:
       - name: Verify package and DLL signatures and tamper detection
         shell: bash
         run: uv run --script actions/sign-nuget/tests/verify_packages.py
+      - name: Verify malformed companion symbols fail the signing command
+        if: matrix.signer == 'command'
+        shell: bash
+        env:
+          SIGN_NUGET_TEST_COMMAND: ${{ steps.signer.outputs.command }}
+        run: uv run --script actions/sign-nuget/tests/verify_symbol_failure.py

@@ -65,13 +65,16 @@ require repeated registration for later releases.
 The test workflow runs the Azure integration test on `main` pushes and manual
 dispatches on `main`. The integration job
 uses `AZURE_SIGNING_TEST_CLIENT_ID`, `AZURE_TENANT_ID`, and
-`AZURE_SUBSCRIPTION_ID` variables to sign two dummy packages through Azure.
+`AZURE_SUBSCRIPTION_ID` variables to sign three dummy packages through Azure,
+including one without symbols.
 It verifies package signatures with `dotnet nuget verify --all`, checks DLL
 signatures and timestamps through a small PowerShell call to
 `Get-AuthenticodeSignature`, checks that non-DLL
 entries are unchanged, verifies signed symbol packages without changing their
 PDB payloads, and rejects a tampered copy. The
-command variant publishes only to a temporary local feed.
+command variant publishes only to a temporary local feed and checks that a
+malformed companion symbol archive makes the shared command fail after the
+primary package signs successfully.
 
 ## Set up NuGet signing
 
