@@ -13,15 +13,15 @@ import tempfile
 import zipfile
 
 
-def verify_dll(content: bytes) -> None:
-    with tempfile.TemporaryDirectory(prefix="sign-nuget-dll-") as directory:
-        dll = Path(directory) / "fixture.dll"
-        dll.write_bytes(content)
-        environment = dict(os.environ, SIGN_NUGET_TEST_DLL=str(dll))
+def verify_assembly(content: bytes, suffix: str) -> None:
+    with tempfile.TemporaryDirectory(prefix="sign-nuget-assembly-") as directory:
+        assembly = Path(directory) / f"fixture{suffix}"
+        assembly.write_bytes(content)
+        environment = dict(os.environ, SIGN_NUGET_TEST_ASSEMBLY=str(assembly))
         result = subprocess.run([
             "pwsh", "-NoProfile", "-NonInteractive", "-Command",
             "$ErrorActionPreference = 'Stop'; "
-            "$signature = Get-AuthenticodeSignature -LiteralPath $env:SIGN_NUGET_TEST_DLL; "
+            "$signature = Get-AuthenticodeSignature -LiteralPath $env:SIGN_NUGET_TEST_ASSEMBLY; "
             "@{ status = $signature.Status.ToString(); "
             "timestamped = ($null -ne $signature.TimeStamperCertificate); "
             "signer = if ($null -ne $signature.SignerCertificate) { "
@@ -31,7 +31,7 @@ def verify_dll(content: bytes) -> None:
         signature = json.loads(result.stdout)
         expected = {"status": "Valid", "timestamped": True, "signer": "GoSim Limited"}
         if signature != expected:
-            raise AssertionError(f"Expected a valid timestamped GoSim DLL signature: {signature}")
+            raise AssertionError(f"Expected a valid timestamped GoSim assembly signature: {signature}")
 
 
 def main() -> None:
@@ -45,19 +45,20 @@ def main() -> None:
         with zipfile.ZipFile(path) as archive:
             if set(archive.namelist()) != set(entries) | {".signature.p7s"}:
                 raise AssertionError("Signing changed the package entry set beyond adding a signature.")
-            signed_dlls = 0
+            signed_extensions: set[str] = set()
             for name, original_hash in entries.items():
                 content = archive.read(name)
                 current_hash = hashlib.sha256(content).hexdigest()
-                if name.lower().endswith(".dll"):
+                suffix = Path(name).suffix.lower()
+                if suffix in {".dll", ".exe"}:
                     if current_hash == original_hash:
-                        raise AssertionError(f"Signing did not change the unsigned DLL: {name}")
-                    verify_dll(content)
-                    signed_dlls += 1
+                        raise AssertionError(f"Signing did not change the unsigned assembly: {name}")
+                    verify_assembly(content, suffix)
+                    signed_extensions.add(suffix)
                 elif current_hash != original_hash:
-                    raise AssertionError(f"Signing changed a non-DLL package entry: {name}")
-            if signed_dlls == 0:
-                raise AssertionError("The package fixture contains no signed DLLs.")
+                    raise AssertionError(f"Signing changed a non-assembly package entry: {name}")
+            if signed_extensions != {".dll", ".exe"}:
+                raise AssertionError("The package fixture must contain signed DLLs and an executable.")
 
     if len(before["symbols"]) != 2:
         raise AssertionError("Expected two symbol package fixtures.")
@@ -79,7 +80,7 @@ def main() -> None:
     print(verification.stdout)
     if verification.returncode == 0 or "NU3008" not in verification.stdout:
         raise AssertionError("Expected tampered-package rejection with NU3008.")
-    print("PASS: package, symbol package, and DLL signatures verify, payloads are unchanged, "
+    print("PASS: package, symbol package, DLL, and executable signatures verify, payloads are unchanged, "
           "and tampering is rejected.")
 
 

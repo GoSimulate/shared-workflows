@@ -67,7 +67,7 @@ dispatches on `main`. The integration job
 uses `AZURE_SIGNING_TEST_CLIENT_ID`, `AZURE_TENANT_ID`, and
 `AZURE_SUBSCRIPTION_ID` variables to sign three dummy packages through Azure,
 including one without symbols.
-It verifies package signatures with `dotnet nuget verify --all`, checks DLL
+It verifies package signatures with `dotnet nuget verify --all`, checks DLL and executable
 signatures and timestamps through a small PowerShell call to
 `Get-AuthenticodeSignature`, checks that non-DLL
 entries are unchanged, verifies signed symbol packages without changing their
@@ -86,7 +86,7 @@ not have an existing author signature.
 Use this action before publishing to NuGet.org when relying on NuGet.org's
 repository signature. It requires the same Windows runner and Azure login,
 and does not require registering GoSim's rotating certificate with NuGet.org.
-The real Azure integration workflow verifies the embedded DLL signatures,
+The real Azure integration workflow verifies embedded DLL and executable signatures,
 unchanged payloads and symbols, and absence of package author signatures.
 
 `actions/setup-nuget-signing` installs the same signer as `sign-nuget` and

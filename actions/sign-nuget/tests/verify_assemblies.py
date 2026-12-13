@@ -10,7 +10,7 @@ from pathlib import Path
 import subprocess
 import zipfile
 
-from verify_packages import verify_dll
+from verify_packages import verify_assembly
 
 
 def main() -> None:
@@ -24,23 +24,24 @@ def main() -> None:
         with zipfile.ZipFile(path) as archive:
             if set(archive.namelist()) != set(entries):
                 raise AssertionError("Assembly signing changed the package entry set.")
-            signed_dlls = 0
+            signed_extensions: set[str] = set()
             for name, original_hash in entries.items():
                 content = archive.read(name)
                 current_hash = hashlib.sha256(content).hexdigest()
-                if name.lower().endswith(".dll"):
+                suffix = Path(name).suffix.lower()
+                if suffix in {".dll", ".exe"}:
                     if current_hash == original_hash:
-                        raise AssertionError(f"The unsigned DLL was not changed: {name}")
-                    verify_dll(content)
-                    signed_dlls += 1
+                        raise AssertionError(f"The unsigned assembly was not changed: {name}")
+                    verify_assembly(content, suffix)
+                    signed_extensions.add(suffix)
                 elif current_hash != original_hash:
-                    raise AssertionError(f"Assembly signing changed a non-DLL payload: {name}")
-            if not signed_dlls:
-                raise AssertionError("The fixture contains no signed DLLs.")
+                    raise AssertionError(f"Assembly signing changed a non-assembly payload: {name}")
+            if signed_extensions != {".dll", ".exe"}:
+                raise AssertionError("The fixture must contain signed DLLs and an executable.")
     for path, original_hash in before["symbol_hashes"].items():
         if hashlib.sha256(Path(path).read_bytes()).hexdigest() != original_hash:
             raise AssertionError(f"Assembly signing changed the symbol archive: {path}")
-    print("PASS: timestamped GoSim DLL signatures verify, archives have no author signatures, "
+    print("PASS: timestamped GoSim DLL and executable signatures verify, archives have no author signatures, "
           "and other payloads and symbol archives are unchanged.")
 
 

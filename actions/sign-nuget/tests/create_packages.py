@@ -26,6 +26,22 @@ def main() -> None:
             *(["--include-symbols", "-p:SymbolPackageFormat=snupkg"] if version != "1.0.2" else []),
         ], check=True)
 
+    executable = fixture / "executable"
+    subprocess.run([
+        "dotnet", "new", "console", "--name", "ExecutableFixture", "--framework", "net10.0",
+        "--output", str(executable), "--no-restore",
+    ], check=True)
+    output = fixture / "executable-output"
+    subprocess.run([
+        "dotnet", "publish", str(executable / "ExecutableFixture.csproj"), "-c", "Release",
+        "-r", "win-x64", "--self-contained", "false", "-p:UseAppHost=true", "-o", str(output),
+    ], check=True)
+    for package in (fixture / "packages").rglob("*.nupkg"):
+        with zipfile.ZipFile(package, "a") as archive:
+            for path in sorted(output.iterdir()):
+                if path.is_file():
+                    archive.write(path, f"tools/{path.name}")
+
     payloads: dict[str, dict[str, str]] = {}
     for package in sorted((fixture / "packages").rglob("*.nupkg")):
         verification = subprocess.run(["dotnet", "nuget", "verify", str(package), "--all"],
