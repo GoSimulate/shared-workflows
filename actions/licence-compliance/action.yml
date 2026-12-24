@@ -8,6 +8,9 @@ inputs:
   rules-file:
     description: Evaluator rules file relative to the checked-out project.
     default: .ort/evaluator.rules.kts
+  gosim-licence-definition-sha256:
+    description: Optional SHA-256 of the canonical GoSim ScanCode definition in the checked-out project.
+    default: ''
   package-curations-file:
     description: Optional package curations file relative to the checked-out project.
     default: ''
@@ -41,6 +44,8 @@ runs:
         ORT_RULES_FILE: ${{ inputs.rules-file }}
         ORT_PACKAGE_CURATIONS_FILE: ${{ inputs.package-curations-file }}
         ORT_RESULTS_PATH: ${{ steps.prepare.outputs.results-path }}
+        ORT_SCAN_PACKAGE_LICENCES: ${{ github.event.repository.private }}
+        ORT_GOSIM_LICENCE_DEFINITION_SHA256: ${{ inputs.gosim-licence-definition-sha256 }}
       run: uv run --script "$GITHUB_ACTION_PATH/licence_compliance.py"
 
     - name: Record licence check outcome
