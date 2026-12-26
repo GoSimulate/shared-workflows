@@ -1,0 +1,83 @@
+name: Slack notification tests
+
+on:
+  pull_request:
+    paths:
+      - 'actions/slack-notification/**'
+      - '.github/workflows/slack-notification-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'actions/slack-notification/**'
+      - '.github/workflows/slack-notification-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
+      - name: Run Slack notification tests
+        run: uv run --no-project python -m unittest discover -s actions/slack-notification/tests -v
+
+  live:
+    needs: test
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # GitHub's paths filter covers the whole PR, including earlier pushes.
+      - name: Check whether this push changes the Slack action or its tests
+        id: changes
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ -n "$BEFORE" ]]; then
+            if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+              echo "::warning::Previous revision unavailable. Skipping the live Slack test."
+              exit 0
+            fi
+            if git diff --quiet "$BEFORE" "$AFTER" -- actions/slack-notification .github/workflows/slack-notification-tests.yml; then
+              exit 0
+            fi
+          fi
+          echo 'relevant=true' >> "$GITHUB_OUTPUT"
+      - name: Send test notification
+        if: steps.changes.outputs.relevant == 'true'
+        uses: ./actions/slack-notification
+        with:
+          bot-token: ${{ secrets.SLACK_BOT_TOKEN }}
+          channel-id: C0D07FDD953
+          message: 'Slack notification test for PR #${{ github.event.number }} at ${{ github.event.pull_request.head.sha }} (attempt ${{ github.run_attempt }})'
+      - name: Request manual verification
+        if: steps.changes.outputs.relevant == 'true'
+        uses: GoSimulate/shared-workflows/actions/bot-comment@main
+        with:
+          key: slack-notification-verification
+          operation: upsert
+          content: |
+            Slack accepted the test message for ${{ github.event.pull_request.head.sha }}.
+            Please [open the Slack channel](https://slack.com/app_redirect?channel=C0D07FDD953) and confirm that the message for [run #${{ github.run_number }}, attempt ${{ github.run_attempt }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}) appeared.
+            The bot cannot read channel history to verify delivery.
